@@ -86,7 +86,34 @@ function Boards() {
       }
     }
   }
-  
+
+  const handleNodeDragStop = async (event, node) => {
+    if (!token) return;
+
+    const url = node.parentId
+      ? `http://127.0.0.1:8000/api/workspace/board/galaxy/asset/${node.id}/`
+      : `http://127.0.0.1:8000/api/workspace/board/galaxy/${node.id}/`;
+
+    try {
+      const response = await authFetch(url, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          x_position: Math.round(node.position.x),
+          y_position: Math.round(node.position.y),
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Failed to save position (${response.status})`);
+      }
+    } catch (error) {
+      console.error("Position Update Error:", error);
+    }
+  };
+    
   useEffect(()=>{
     getPrimaryBoard();
   }, [token])
@@ -101,6 +128,7 @@ function Boards() {
       <ReactFlow
         nodes={nodes}
         onNodesChange={onNodesChange}
+        onNodeDragStop={handleNodeDragStop}
         fitView
       >
         <Background variant="dots" gap={20} size={3} color="#cbd5e1" />
