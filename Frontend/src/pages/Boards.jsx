@@ -5,28 +5,42 @@ import {
   Background,
   Controls,
   useNodesState,
+  MiniMap,
 } from "@xyflow/react";
 import "../index.css";
 
+const BOARD_WIDTH = 3000;
+const BOARD_HEIGHT = 2000;
+const BOARD_BOUNDS = [
+  [0, 0],
+  [BOARD_WIDTH, BOARD_HEIGHT],
+];
+
 function Boards() {
-  const { role, companyId, companyName, token } = useAuth();
+  const { role, companyId, companyName, token, authFetch } = useAuth();
   const [board, setBoard] = useState(null);
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
-  
 
-  const mapBoardNodes = (galaxiesList=[]) => {
-    const flowNodes = []
+  const mapBoardNodes = (galaxiesList = []) => {
+    const flowNodes = [];
 
-    galaxiesList.forEach((galaxy)=>{
+    galaxiesList.forEach((galaxy) => {
+      const width = Number(galaxy.width) || 500;
+      const height = Number(galaxy.height) || 500;
+      const rawX = Number(galaxy.x_position) || 0;
+      const rawY = Number(galaxy.y_position) || 0;
+      const clampedX = Math.min(Math.max(rawX, 0), BOARD_WIDTH - width);
+      const clampedY = Math.min(Math.max(rawY, 0), BOARD_HEIGHT - height);
+
       flowNodes.push({
         id: String(galaxy.id),
         position: {
-          x: Number(galaxy.x_position) || 0,
-          y: Number(galaxy.y_position) || 0
+          x: clampedX,
+          y: clampedY,
         },
         style: {
-          width: Number(galaxy.width) || 500,
-          height: Number(galaxy.height) || 500,
+          width,
+          height,
           backgroundColor: "rgba(241, 245, 249, 0.6)",
           border: "1px dashed #94a3b8",
           borderRadius: "12px",
@@ -34,10 +48,10 @@ function Boards() {
         data: {
           label: galaxy.name,
           nodeCategory: "galaxy",
-        }
+        },
       });
 
-      (galaxy.assets||[]).forEach((asset)=>{
+      (galaxy.assets || []).forEach((asset) => {
         flowNodes.push({
           id: String(asset.id),
           parentId: String(galaxy.id),
@@ -54,38 +68,28 @@ function Boards() {
           },
         });
       });
-
     });
-    return flowNodes
-  }; 
-  
 
-  const getPrimaryBoard = async ()=>{
-    if (!token){
-        return{
-            success: false,
-            error: "Cannot access this data."
-        }
-    }else{
-      try {
-        const response = await fetch('http://127.0.0.1:8000/api/workspace/board/', {
-            method: "GET",
-            headers: {
-                'Authorization': "Bearer " + token,
-            }
-        });
-        if (!response.ok) {
-            throw new Error('Failed to fetch data');
-        }
-        const data = await response.json();
-        console.log("Fetched Primary board data: ", data);
-        setBoard(data.id);
-        setNodes(mapBoardNodes(data.galaxies));
-      } catch (error) {
-        console.error('Dashboard Fetch Error:', error);
+    return flowNodes;
+  };
+
+  const getPrimaryBoard = async () => {
+    if (!token) return;
+
+    try {
+      const response = await authFetch(
+        "http://127.0.0.1:8000/api/workspace/board/"
+      );
+      if (!response.ok) {
+        throw new Error(`Failed to fetch board (${response.status})`);
       }
+      const data = await response.json();
+      setBoard(data);
+      setNodes(mapBoardNodes(data.galaxies));
+    } catch (error) {
+      console.error("Dashboard Fetch Error:", error);
     }
-  }
+  };
 
   const handleNodeDragStop = async (event, node) => {
     if (!token) return;
@@ -113,13 +117,13 @@ function Boards() {
       console.error("Position Update Error:", error);
     }
   };
-    
-  useEffect(()=>{
+
+  useEffect(() => {
     getPrimaryBoard();
-  }, [token])
+  }, [token]);
 
   return (
-    <div className="w-screen h-screen bg-slate-50">
+    <div className="relative w-screen h-screen bg-slate-50">
       {board && (
         <div className="absolute top-4 left-4 z-10 rounded-lg bg-white/80 backdrop-blur px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm border border-slate-200">
           {board.company} · {board.board}
@@ -129,10 +133,15 @@ function Boards() {
         nodes={nodes}
         onNodesChange={onNodesChange}
         onNodeDragStop={handleNodeDragStop}
-        fitView
+        nodeExtent={BOARD_BOUNDS}
+        translateExtent={BOARD_BOUNDS}
+        defaultViewport={{ x: 0, y: 0, zoom: 0.85 }}
+        minZoom={0.4}
+        maxZoom={1.5}
       >
-        <Background variant="dots" gap={20} size={3} color="#cbd5e1" />
+        <Background variant="dots" gap={20} size={2} color="#cbd5e1" />
         <Controls />
+        <MiniMap pannable zoomable />
       </ReactFlow>
     </div>
   );
