@@ -24,7 +24,7 @@ import {
 
 function Dashboard() {
 
-    const {role, companyId, companyName, token} = useAuth();
+    const {role, companyId, companyName, token, authFetch} = useAuth();
 
     const[totalEmp, setTotalEmp] = useState(0);
     const[managementCount, setManagementCount] = useState(0);
@@ -47,7 +47,7 @@ function Dashboard() {
         }
 
         try{
-        const response = await fetch("http://127.0.0.1:8000/api/register-employee/", {
+        const response = await authFetch("http://127.0.0.1:8000/api/register-employee/", {
             method: "POST",
             headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
 
@@ -92,7 +92,7 @@ function Dashboard() {
             }
         }else{
             try {
-                const response = await fetch('http://127.0.0.1:8000/api/company-employee-count/', {
+                const response = await authFetch('http://127.0.0.1:8000/api/company-employee-count/', {
                 headers: {
                     'Authorization': "Bearer " + token,
                 }
