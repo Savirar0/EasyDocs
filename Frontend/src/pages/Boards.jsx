@@ -6,8 +6,26 @@ import {
   Controls,
   useNodesState,
   MiniMap,
+  Panel,
 } from "@xyflow/react";
 import "../index.css";
+import { Button } from "@/components/ui/button";
+import { 
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+ } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import {
+  Field,
+  FieldDescription,
+  FieldLabel,
+} from "@/components/ui/field"
 
 const BOARD_WIDTH = 3000;
 const BOARD_HEIGHT = 2000;
@@ -141,6 +159,61 @@ function Boards() {
       >
         <Background variant="dots" gap={20} size={2} color="#cbd5e1" />
         <Controls />
+        <Panel className="bg-white/90 backdrop-blur border border-black shadow-md rounded-full px-4 py-2" position="bottom-center">
+          <Button>
+            + New Galaxy
+          </Button>
+
+          <Dialog>
+            <DialogTrigger render={<Button variant="outline">Upload Asset</Button>} />
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Asset Upload</DialogTitle>
+                <DialogDescription>
+                  Fill the inputs below and upload your asset. (.png,.jpeg,.jpeg,.mp4....etc)
+                </DialogDescription>
+              </DialogHeader>
+              <div className="-mx-4 no-scrollbar max-h-[50vh] overflow-y-auto px-4">
+
+                <Field>
+                  <FieldLabel htmlFor="asset-name">Asset Name</FieldLabel>
+                  <Input
+                    id="asset-name"
+                    type="text"
+                    placeholder="Enter your asset name"
+                  />
+                  {/* Add option to choose galaxy field here, shadcn */}
+                  <FieldLabel htmlFor="asset">Asset file</FieldLabel>
+                  <Input id="asset" type="file" />
+                  <FieldDescription>Select a asset to upload.</FieldDescription>
+                </Field>
+              </div>
+              <DialogFooter>
+                <DialogClose render={<Button variant="outline">Close</Button>} />
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog>
+            <DialogTrigger render={<Button variant="outline">More</Button>} />
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Sticky Footer</DialogTitle>
+                <DialogDescription>
+                  This dialog has a.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="-mx-4 no-scrollbar max-h-[50vh] overflow-y-auto px-4">
+                <p className="mb-4 leading-normal">
+                  l
+                </p>
+              </div>
+              <DialogFooter>
+                <DialogClose render={<Button variant="outline">Close</Button>} />
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </Panel>
         <MiniMap pannable zoomable />
       </ReactFlow>
     </div>
