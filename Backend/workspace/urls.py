@@ -2,6 +2,7 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
+    path('boards/', views.BoardListView.as_view(), name='board-list-view'),
     path('board/', views.BoardView.as_view(), name='primary-board-view'),
     path('board/<uuid:board_id>/', views.BoardView.as_view(), name='board-view'),
 

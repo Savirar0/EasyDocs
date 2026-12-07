@@ -4,11 +4,24 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework import status
 from rest_framework.response import Response
 from django.contrib.auth.models import User
+from django.db.models import Count
 from .models import Asset, Board, Galaxy
 from .serializers import AssetSerializer, GalaxySerializer, BoardSerializer
 
 
 # Create your views here.
+
+class BoardListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        company = request.user.userprofile.company
+        boards = list(Board.objects.filter(company=company).annotate(
+            galaxy_count=Count('galaxies')
+        ).values('id', 'name', 'board_type', 'galaxy_count'))
+
+        return Response(boards, status=status.HTTP_200_OK)
+
 
 class BoardView(APIView):
     permission_classes = [IsAuthenticated]

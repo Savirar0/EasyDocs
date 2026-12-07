@@ -29,6 +29,8 @@ function Dashboard() {
     const[totalEmp, setTotalEmp] = useState(0);
     const[managementCount, setManagementCount] = useState(0);
     const[employeeCount, setEmployeeCount] = useState(0);
+    const [boards, setBoards] = useState(null);
+    const [boardsError, setBoardsError] = useState("");
     const [userRole, setUserRole] = useState();
     const [state, formAction, isPending] = useActionState(saveEmployee, {
         success: false,
@@ -115,20 +117,33 @@ function Dashboard() {
         getCount();
     }, [role, token]);
 
+    useEffect(() => {
+        if (role !== "MANAGEMENT" || !token) return;
+
+        const getBoards = async () => {
+            try {
+                setBoardsError("");
+                const response = await authFetch("http://127.0.0.1:8000/api/workspace/boards/");
+                if (!response.ok) {
+                    throw new Error(`Failed to fetch boards (${response.status})`);
+                }
+                setBoards(await response.json());
+            } catch (error) {
+                console.error("Boards Fetch Error:", error);
+                setBoardsError("Unable to load boards.");
+            }
+        };
+
+        getBoards();
+    }, [role, token, authFetch]);
+
     const chartData = [
         { name: "Management", amount: managementCount },
         { name: "Employees", amount: employeeCount },
     ];
 
 
-    const data = [
-        { name: "/home", value: 843 },
-        { name: "/imprint", value: 46 },
-        { name: "/cancellation", value: 3 },
-        { name: "/blocks", value: 108 },
-        { name: "/documentation", value: 384 },
-    ]
-    const maxBoardViews = Math.max(...data.map((item) => item.value));
+    const maxGalaxyCount = Math.max(1, ...((boards || []).map((board) => board.galaxy_count)));
 
     return (
         <>
@@ -297,21 +312,27 @@ function Dashboard() {
                         <div className="flex items-start justify-between">
                             <div>
                                 <Title className="text-zinc-950">Boards breakdown</Title>
-                                <p className="mt-1 text-sm text-zinc-500">Views across your documentation boards</p>
+                                <p className="mt-1 text-sm text-zinc-500">Galaxies in each documentation board</p>
                             </div>
                             <ArrowUpRight className="h-5 w-5 text-orange-500" />
                         </div>
                         <div className="mt-7 space-y-5">
-                            {data.map((item, index) => (
-                                <div key={item.name}>
+                            {boardsError ? (
+                                <p className="text-sm text-red-500">{boardsError}</p>
+                            ) : boards === null ? (
+                                <p className="text-sm text-zinc-500">Loading boards...</p>
+                            ) : boards.length === 0 ? (
+                                <p className="text-sm text-zinc-500">No boards available.</p>
+                            ) : boards.map((board, index) => (
+                                <div key={board.id}>
                                     <div className="mb-2 flex items-center justify-between text-sm">
-                                        <span className="font-medium text-zinc-700">{item.name}</span>
-                                        <span className="tabular-nums text-zinc-400">{item.value.toLocaleString()}</span>
+                                        <span className="font-medium text-zinc-700">{board.name || board.board_type}</span>
+                                        <span className="tabular-nums text-zinc-400">{board.galaxy_count.toLocaleString()}</span>
                                     </div>
                                     <div className="h-2 overflow-hidden rounded-full bg-zinc-100">
                                         <div
                                             className={`h-full rounded-full ${index === 0 ? "bg-orange-500" : "bg-zinc-800"}`}
-                                            style={{ width: `${(item.value / maxBoardViews) * 100}%` }}
+                                            style={{ width: `${(board.galaxy_count / maxGalaxyCount) * 100}%` }}
                                         />
                                     </div>
                                 </div>
