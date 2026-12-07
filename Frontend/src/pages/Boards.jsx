@@ -136,6 +136,51 @@ function Boards() {
     }
   };
 
+  const uploadAsset = async (galaxy, asset)=>{
+    if (!token) return;
+    try{
+      const response = await authFetch(`http://127.0.0.1:8000/api/workspace/board/galaxy/asset/`,{
+        method: "POST",
+        headers: {
+          "Content-Type":"application/json",
+        },
+        body: JSON.stringify({
+          "galaxy": galaxy,
+          "name": asset.name,
+          "asset": asset.asset,
+          "x_position": {/*something default*/},
+          "x_position": {/*something default*/},
+          "uploaded_by":{/*Current user*/},
+        }),
+      });
+    }catch (error){
+      console.error("Asset upload error:", error);
+    }
+  }
+
+  const addNewGalaxy = async (galaxy)=>{
+    if (!token) return;
+    try{
+      const response = await authFetch(`http://127.0.0.1:8000/api/workspace/board/galaxy/`,{
+        method: "POST",
+        headers: {
+          "Content-Type":"application/json",
+        },
+        body: JSON.stringify({
+          "board": galaxy.board,
+          "name": galaxy.name,
+          "asset": asset.asset,
+          "x_position": {/*something default*/},
+          "x_position": {/*something default*/},
+          "width": galaxy.width,
+          "height": galaxy.height,
+        }),
+      });
+    }catch (error){
+      console.error("Galaxy creation error:", error);
+    }
+  }
+
   useEffect(() => {
     getPrimaryBoard();
   }, [token]);
