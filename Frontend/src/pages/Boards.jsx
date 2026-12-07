@@ -38,6 +38,12 @@ function Boards() {
   const { role, companyId, companyName, token, authFetch } = useAuth();
   const [board, setBoard] = useState(null);
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
+  const [assetDialogOpen, setAssetDialogOpen] = useState(false);
+  const [galaxyDialogOpen, setGalaxyDialogOpen] = useState(false);
+  const [assetError, setAssetError] = useState("");
+  const [galaxyError, setGalaxyError] = useState("");
+  const [isUploadingAsset, setIsUploadingAsset] = useState(false);
+  const [isAddingGalaxy, setIsAddingGalaxy] = useState(false);
 
   const mapBoardNodes = (galaxiesList = []) => {
     const flowNodes = [];
@@ -136,50 +142,74 @@ function Boards() {
     }
   };
 
-  const uploadAsset = async (galaxy, asset)=>{
+  const uploadAsset = async (formData) => {
     if (!token) return;
-    try{
-      const response = await authFetch(`http://127.0.0.1:8000/api/workspace/board/galaxy/asset/`,{
-        method: "POST",
-        headers: {
-          "Content-Type":"application/json",
-        },
-        body: JSON.stringify({
-          "galaxy": galaxy,
-          "name": asset.name,
-          "asset": asset.asset,
-          "x_position": {/*something default*/},
-          "x_position": {/*something default*/},
-          "uploaded_by":{/*Current user*/},
-        }),
-      });
-    }catch (error){
-      console.error("Asset upload error:", error);
-    }
-  }
 
-  const addNewGalaxy = async (galaxy)=>{
+    setAssetError("");
+    setIsUploadingAsset(true);
+    try {
+      const body = new FormData();
+      body.append("galaxy", formData.get("galaxy"));
+      body.append("title", formData.get("title"));
+      body.append("file", formData.get("file"));
+      body.append("x_position", "20");
+      body.append("y_position", "40");
+
+      const response = await authFetch("http://127.0.0.1:8000/api/workspace/board/galaxy/asset/", {
+        method: "POST",
+        body,
+      });
+
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(JSON.stringify(data.errors || data));
+      }
+
+      await getPrimaryBoard();
+      setAssetDialogOpen(false);
+    } catch (error) {
+      console.error("Asset upload error:", error);
+      setAssetError(error.message || "Asset upload failed.");
+    } finally {
+      setIsUploadingAsset(false);
+    }
+  };
+
+  const addNewGalaxy = async (formData) => {
     if (!token) return;
-    try{
-      const response = await authFetch(`http://127.0.0.1:8000/api/workspace/board/galaxy/`,{
+
+    setGalaxyError("");
+    setIsAddingGalaxy(true);
+    try {
+      const response = await authFetch("http://127.0.0.1:8000/api/workspace/board/galaxy/", {
         method: "POST",
         headers: {
-          "Content-Type":"application/json",
+          "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          "board": galaxy.board,
-          "name": galaxy.name,
-          "asset": asset.asset,
-          "x_position": {/*something default*/},
-          "x_position": {/*something default*/},
-          "width": galaxy.width,
-          "height": galaxy.height,
+          board: board.id,
+          name: formData.get("name"),
+          x_position: 100,
+          y_position: 100,
+          width: Number(formData.get("width")),
+          height: Number(formData.get("height")),
         }),
       });
-    }catch (error){
+
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(JSON.stringify(data.errors || data));
+      }
+
+      await getPrimaryBoard();
+      setGalaxyDialogOpen(false);
+    } catch (error) {
       console.error("Galaxy creation error:", error);
+      setGalaxyError(error.message || "Galaxy creation failed.");
+    } finally {
+      setIsAddingGalaxy(false);
     }
-  }
+  };
 
   useEffect(() => {
     getPrimaryBoard();
@@ -205,37 +235,129 @@ function Boards() {
         <Background variant="dots" gap={20} size={2} color="#cbd5e1" />
         <Controls />
         <Panel className="bg-white/90 backdrop-blur border border-black shadow-md rounded-full px-4 py-2" position="bottom-center">
-          <Button>
-            + New Galaxy
-          </Button>
+          <Dialog
+            open={galaxyDialogOpen}
+            onOpenChange={(open) => {
+              setGalaxyDialogOpen(open);
+              if (open) setGalaxyError("");
+            }}
+          >
+            <DialogTrigger render={<Button>+ New Galaxy</Button>} />
+            <DialogContent>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  addNewGalaxy(new FormData(event.currentTarget));
+                }}
+              >
+                <DialogHeader>
+                  <DialogTitle>New Galaxy</DialogTitle>
+                  <DialogDescription>
+                    Add a galaxy to this board.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="py-4">
+                  <Field>
+                    <FieldLabel htmlFor="galaxy-name">Galaxy Name</FieldLabel>
+                    <Input
+                      id="galaxy-name"
+                      name="name"
+                      type="text"
+                      placeholder="Enter a galaxy name"
+                      required
+                    />
+                    <FieldLabel htmlFor="galaxy-width">Width</FieldLabel>
+                    <Input
+                      id="galaxy-width"
+                      name="width"
+                      type="number"
+                      min="1"
+                      max={BOARD_WIDTH}
+                      defaultValue="500"
+                      required
+                    />
+                    <FieldLabel htmlFor="galaxy-height">Height</FieldLabel>
+                    <Input
+                      id="galaxy-height"
+                      name="height"
+                      type="number"
+                      min="1"
+                      max={BOARD_HEIGHT}
+                      defaultValue="500"
+                      required
+                    />
+                    {galaxyError && <FieldDescription className="text-red-500">{galaxyError}</FieldDescription>}
+                  </Field>
+                </div>
+                <DialogFooter>
+                  <DialogClose render={<Button variant="outline" type="button">Close</Button>} />
+                  <Button type="submit" disabled={isAddingGalaxy || !board}>
+                    {isAddingGalaxy ? "Adding..." : "Add Galaxy"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
 
-          <Dialog>
+          <Dialog
+            open={assetDialogOpen}
+            onOpenChange={(open) => {
+              setAssetDialogOpen(open);
+              if (open) setAssetError("");
+            }}
+          >
             <DialogTrigger render={<Button variant="outline">Upload Asset</Button>} />
             <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Asset Upload</DialogTitle>
-                <DialogDescription>
-                  Fill the inputs below and upload your asset. (.png,.jpeg,.jpeg,.mp4....etc)
-                </DialogDescription>
-              </DialogHeader>
-              <div className="-mx-4 no-scrollbar max-h-[50vh] overflow-y-auto px-4">
-
-                <Field>
-                  <FieldLabel htmlFor="asset-name">Asset Name</FieldLabel>
-                  <Input
-                    id="asset-name"
-                    type="text"
-                    placeholder="Enter your asset name"
-                  />
-                  {/* Add option to choose galaxy field here, shadcn */}
-                  <FieldLabel htmlFor="asset">Asset file</FieldLabel>
-                  <Input id="asset" type="file" />
-                  <FieldDescription>Select a asset to upload.</FieldDescription>
-                </Field>
-              </div>
-              <DialogFooter>
-                <DialogClose render={<Button variant="outline">Close</Button>} />
-              </DialogFooter>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  uploadAsset(new FormData(event.currentTarget));
+                }}
+              >
+                <DialogHeader>
+                  <DialogTitle>Asset Upload</DialogTitle>
+                  <DialogDescription>
+                    Fill the inputs below and upload your asset.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="-mx-4 no-scrollbar max-h-[50vh] overflow-y-auto px-4 py-4">
+                  <Field>
+                    <FieldLabel htmlFor="asset-name">Asset Name</FieldLabel>
+                    <Input
+                      id="asset-name"
+                      name="title"
+                      type="text"
+                      placeholder="Enter your asset name"
+                      required
+                    />
+                    <FieldLabel htmlFor="asset-galaxy">Galaxy</FieldLabel>
+                    <select
+                      id="asset-galaxy"
+                      name="galaxy"
+                      className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
+                      required
+                      disabled={!board?.galaxies?.length}
+                    >
+                      {board?.galaxies?.map((galaxy) => (
+                        <option key={galaxy.id} value={galaxy.id}>{galaxy.name}</option>
+                      ))}
+                    </select>
+                    <FieldLabel htmlFor="asset">Asset file</FieldLabel>
+                    <Input id="asset" name="file" type="file" required />
+                    <FieldDescription>Select a file to upload.</FieldDescription>
+                    {!board?.galaxies?.length && (
+                      <FieldDescription>Create a galaxy before uploading an asset.</FieldDescription>
+                    )}
+                    {assetError && <FieldDescription className="text-red-500">{assetError}</FieldDescription>}
+                  </Field>
+                </div>
+                <DialogFooter>
+                  <DialogClose render={<Button variant="outline" type="button">Close</Button>} />
+                  <Button type="submit" disabled={isUploadingAsset || !board?.galaxies?.length}>
+                    {isUploadingAsset ? "Uploading..." : "Upload Asset"}
+                  </Button>
+                </DialogFooter>
+              </form>
             </DialogContent>
           </Dialog>
 
