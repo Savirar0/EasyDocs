@@ -10,7 +10,7 @@ import {
 } from "@xyflow/react";
 import "../index.css";
 import { Button } from "@/components/ui/button";
-import { 
+import {
   Dialog,
   DialogClose,
   DialogContent,
@@ -19,13 +19,14 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
- } from "@/components/ui/dialog";
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Field,
   FieldDescription,
   FieldLabel,
-} from "@/components/ui/field"
+} from "@/components/ui/field";
+import GalaxyComponent from "@/components/GalaxyComponent";
 
 const BOARD_WIDTH = 3000;
 const BOARD_HEIGHT = 2000;
@@ -34,8 +35,12 @@ const BOARD_BOUNDS = [
   [BOARD_WIDTH, BOARD_HEIGHT],
 ];
 
+const nodeTypes = {
+  galaxy: GalaxyComponent,
+};
+
 function Boards() {
-  const { role, companyId, companyName, token, authFetch } = useAuth();
+  const { token, authFetch } = useAuth();
   const [board, setBoard] = useState(null);
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [assetDialogOpen, setAssetDialogOpen] = useState(false);
@@ -44,6 +49,34 @@ function Boards() {
   const [galaxyError, setGalaxyError] = useState("");
   const [isUploadingAsset, setIsUploadingAsset] = useState(false);
   const [isAddingGalaxy, setIsAddingGalaxy] = useState(false);
+
+  const handleGalaxyResize = async (galaxyId, params) => {
+    if (!token) return;
+
+    try {
+      const response = await authFetch(
+        `http://127.0.0.1:8000/api/workspace/board/galaxy/${galaxyId}/`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            x_position: Math.round(params.x),
+            y_position: Math.round(params.y),
+            width: Math.round(params.width),
+            height: Math.round(params.height),
+          }),
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`Failed to save dimensions (${response.status})`);
+      }
+    } catch (error) {
+      console.error("Resize Update Error:", error);
+    }
+  };
 
   const mapBoardNodes = (galaxiesList = []) => {
     const flowNodes = [];
@@ -58,6 +91,7 @@ function Boards() {
 
       flowNodes.push({
         id: String(galaxy.id),
+        type: "galaxy",
         position: {
           x: clampedX,
           y: clampedY,
@@ -65,13 +99,11 @@ function Boards() {
         style: {
           width,
           height,
-          backgroundColor: "rgba(241, 245, 249, 0.6)",
-          border: "1px dashed #94a3b8",
-          borderRadius: "12px",
         },
         data: {
           label: galaxy.name,
           nodeCategory: "galaxy",
+          onResizeEnd: handleGalaxyResize,
         },
       });
 
@@ -82,7 +114,7 @@ function Boards() {
           extent: "parent",
           position: {
             x: Number(asset.x_position) || 20,
-            y: Number(asset.y_position) || 40,
+            y: Number(asset.y_position) || 56,
           },
           data: {
             label: asset.name,
@@ -95,6 +127,33 @@ function Boards() {
     });
 
     return flowNodes;
+  };
+
+  const findOpenGalaxyPosition = (width, height, gap = 30) => {
+    const existingGalaxies = nodes.filter(
+      (n) => n.data?.nodeCategory === "galaxy"
+    );
+
+    for (let y = 40; y <= BOARD_HEIGHT - height; y += 50) {
+      for (let x = 40; x <= BOARD_WIDTH - width; x += 50) {
+        const collides = existingGalaxies.some((g) => {
+          const gw = Number(g.style?.width) || 500;
+          const gh = Number(g.style?.height) || 500;
+          return (
+            x < g.position.x + gw + gap &&
+            x + width + gap > g.position.x &&
+            y < g.position.y + gh + gap &&
+            y + height + gap > g.position.y
+          );
+        });
+
+        if (!collides) {
+          return { x, y };
+        }
+      }
+    }
+
+    return null;
   };
 
   const getPrimaryBoard = async () => {
@@ -148,17 +207,25 @@ function Boards() {
     setAssetError("");
     setIsUploadingAsset(true);
     try {
+      const targetGalaxyId = formData.get("galaxy");
+      const existingAssetsCount = nodes.filter(
+        (n) => n.parentId === String(targetGalaxyId)
+      ).length;
+
       const body = new FormData();
-      body.append("galaxy", formData.get("galaxy"));
+      body.append("galaxy", targetGalaxyId);
       body.append("title", formData.get("title"));
       body.append("file", formData.get("file"));
-      body.append("x_position", "20");
-      body.append("y_position", "40");
+      body.append("x_position", String(20 + (existingAssetsCount % 4) * 24));
+      body.append("y_position", String(56 + existingAssetsCount * 28));
 
-      const response = await authFetch("http://127.0.0.1:8000/api/workspace/board/galaxy/asset/", {
-        method: "POST",
-        body,
-      });
+      const response = await authFetch(
+        "http://127.0.0.1:8000/api/workspace/board/galaxy/asset/",
+        {
+          method: "POST",
+          body,
+        }
+      );
 
       if (!response.ok) {
         const data = await response.json();
@@ -179,22 +246,36 @@ function Boards() {
     if (!token) return;
 
     setGalaxyError("");
+    const width = Number(formData.get("width")) || 500;
+    const height = Number(formData.get("height")) || 500;
+    const openPos = findOpenGalaxyPosition(width, height);
+
+    if (!openPos) {
+      setGalaxyError(
+        `Not enough open space on the board for a ${width}×${height} galaxy.`
+      );
+      return;
+    }
+
     setIsAddingGalaxy(true);
     try {
-      const response = await authFetch("http://127.0.0.1:8000/api/workspace/board/galaxy/", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          board: board.id,
-          name: formData.get("name"),
-          x_position: 100,
-          y_position: 100,
-          width: Number(formData.get("width")),
-          height: Number(formData.get("height")),
-        }),
-      });
+      const response = await authFetch(
+        "http://127.0.0.1:8000/api/workspace/board/galaxy/",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            board: board.id,
+            name: formData.get("name"),
+            x_position: openPos.x,
+            y_position: openPos.y,
+            width,
+            height,
+          }),
+        }
+      );
 
       if (!response.ok) {
         const data = await response.json();
@@ -224,6 +305,7 @@ function Boards() {
       )}
       <ReactFlow
         nodes={nodes}
+        nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onNodeDragStop={handleNodeDragStop}
         nodeExtent={BOARD_BOUNDS}
@@ -266,23 +348,23 @@ function Boards() {
                       placeholder="Enter a galaxy name"
                       required
                     />
-                    <FieldLabel htmlFor="galaxy-width">Width</FieldLabel>
+                    <FieldLabel htmlFor="galaxy-width">Width (px)</FieldLabel>
                     <Input
                       id="galaxy-width"
                       name="width"
                       type="number"
-                      min="1"
-                      max={BOARD_WIDTH}
+                      min="350"
+                      max="1600"
                       defaultValue="500"
                       required
                     />
-                    <FieldLabel htmlFor="galaxy-height">Height</FieldLabel>
+                    <FieldLabel htmlFor="galaxy-height">Height (px)</FieldLabel>
                     <Input
                       id="galaxy-height"
                       name="height"
                       type="number"
-                      min="1"
-                      max={BOARD_HEIGHT}
+                      min="350"
+                      max="1200"
                       defaultValue="500"
                       required
                     />
@@ -346,7 +428,9 @@ function Boards() {
                     <Input id="asset" name="file" type="file" required />
                     <FieldDescription>Select a file to upload.</FieldDescription>
                     {!board?.galaxies?.length && (
-                      <FieldDescription>Create a galaxy before uploading an asset.</FieldDescription>
+                      <FieldDescription>
+                        Create a galaxy before uploading an asset.
+                      </FieldDescription>
                     )}
                     {assetError && <FieldDescription className="text-red-500">{assetError}</FieldDescription>}
                   </Field>
