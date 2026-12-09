@@ -13,6 +13,9 @@ ENV/
 frontend/node_modules/
 frontend/dist/
 
+# Backend uploaded assets
+/Backend/assets/
+
 # Local env files (holds keys/API strings)
 .env
 frontend/.env

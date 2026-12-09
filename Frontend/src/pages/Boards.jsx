@@ -27,6 +27,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import GalaxyComponent from "@/components/GalaxyComponent";
+import AssetComponent from "@/components/AssetComponent";
 
 const BOARD_WIDTH = 3000;
 const BOARD_HEIGHT = 2000;
@@ -37,6 +38,7 @@ const BOARD_BOUNDS = [
 
 const nodeTypes = {
   galaxy: GalaxyComponent,
+  asset: AssetComponent,
 };
 
 function Boards() {
@@ -78,6 +80,34 @@ function Boards() {
     }
   };
 
+  const handleAssetResize = async (assetId, params) => {
+    if (!token) return;
+
+    try {
+      const response = await authFetch(
+        `http://127.0.0.1:8000/api/workspace/board/galaxy/asset/${assetId}/`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            x_position: Math.round(params.x),
+            y_position: Math.round(params.y),
+            width: Math.round(params.width),
+            height: Math.round(params.height),
+          }),
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`Failed to save asset dimensions (${response.status})`);
+      }
+    } catch (error) {
+      console.error("Asset Resize Update Error:", error);
+    }
+  };
+
   const mapBoardNodes = (galaxiesList = []) => {
     const flowNodes = [];
 
@@ -110,17 +140,23 @@ function Boards() {
       (galaxy.assets || []).forEach((asset) => {
         flowNodes.push({
           id: String(asset.id),
+          type: "asset",
           parentId: String(galaxy.id),
           extent: "parent",
           position: {
             x: Number(asset.x_position) || 20,
             y: Number(asset.y_position) || 56,
           },
+          style: {
+            width: Number(asset.width) || 220,
+            height: Number(asset.height) || 180,
+          },
           data: {
             label: asset.name,
             file: asset.file,
             uploadedBy: asset.uploaded_by,
             nodeCategory: "asset",
+            onResizeEnd: handleAssetResize,
           },
         });
       });

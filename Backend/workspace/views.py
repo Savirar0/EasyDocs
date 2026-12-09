@@ -45,6 +45,8 @@ class BoardView(APIView):
                     "file": asset.file.url if asset.file else None, 
                     "x_position": asset.x_position, 
                     "y_position": asset.y_position, 
+                    "width": asset.width,
+                    "height": asset.height,
                     "uploaded_by": asset.uploaded_by.id if asset.uploaded_by else None,
                 } 
                 for asset in g.assets.all()

@@ -2,7 +2,14 @@ import React from "react";
 import {
   NodeResizer,
 } from "@xyflow/react";
-import { ExternalLink } from 'lucide-react';
+import {
+  ExternalLink,
+  File,
+  FileArchive,
+  FileText,
+  FileType,
+  FileVideo,
+} from "lucide-react";
 import "../index.css";
 
 function AssetComponent ({id, data, selected}){
@@ -11,6 +18,13 @@ function AssetComponent ({id, data, selected}){
     const fileUrl = raw.startsWith("/") ? `http://127.0.0.1:8000${raw}` : raw;
     const cleanedFileUrl = raw.split("?")[0]
     const fileEx = cleanedFileUrl.includes(".")?cleanedFileUrl.split(".").pop().toLowerCase() : ""
+    const isImage = ["png", "jpg", "jpeg", "webp", "avif", "svg", "bmp"].includes(fileEx);
+    const isVideo = ["mp4", "webm", "ogg", "mov", "avi", "mkv", "m4v"].includes(fileEx);
+    const isPdf = fileEx === "pdf";
+    const isArchive = ["zip", "7z", "rar", "tar", "gz", "bz2", "xz"].includes(fileEx);
+    const isDocument = ["doc", "docx", "odt", "rtf"].includes(fileEx);
+    const isText = ["txt", "md", "csv", "log"].includes(fileEx);
+    const FileIcon = isArchive ? FileArchive : isVideo ? FileVideo : isDocument ? FileType : isPdf || isText ? FileText : File;
 
 
     return(
@@ -23,8 +37,20 @@ function AssetComponent ({id, data, selected}){
             <NodeResizer minWidth={130} minHeight={120} maxWidth={600} maxHeight={600} isVisible={selected} onResizeEnd={(event, params) => data.onResizeEnd?.(id, params)}/>
             
             <div className="flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-slate-50">
-                {["png", "jpg", "jpeg", "webp", "avif", "svg", "bmp"].includes(fileEx) &&
+                {isImage &&
                 <img className="w-full h-full object-cover" src={fileUrl} alt={data.label} draggable={false} />
+                }
+                {isVideo &&
+                    <video className="w-full h-full object-contain" src={fileUrl} controls preload="metadata" />
+                }
+                {isPdf &&
+                    <iframe className="w-full h-full" src={fileUrl} title={data.label} />
+                }
+                {!isImage && !isVideo && !isPdf &&
+                    <div className="flex flex-col items-center gap-2 text-slate-400">
+                        <FileIcon className="h-10 w-10" strokeWidth={1.5} />
+                        <span className="text-xs font-medium uppercase">{fileEx || "File"}</span>
+                    </div>
                 }
             </div>
             <div className="truncate shrink-0 flex items-center justify-between gap-2 border-t border-slate-200/80 px-3 py-2">
