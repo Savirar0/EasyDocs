@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useAuth } from "@/context/auth";
 import {
   ReactFlow,
@@ -26,8 +26,9 @@ import {
   FieldDescription,
   FieldLabel,
 } from "@/components/ui/field";
-import GalaxyComponent from "@/components/GalaxyComponent";
+import GalaxyComponent from "@/components/GalaxyComponent"; 
 import AssetComponent from "@/components/AssetComponent";
+import ContextMenu from "@/components/ContextMenu";
 
 const BOARD_WIDTH = 3000;
 const BOARD_HEIGHT = 2000;
@@ -51,6 +52,26 @@ function Boards() {
   const [galaxyError, setGalaxyError] = useState("");
   const [isUploadingAsset, setIsUploadingAsset] = useState(false);
   const [isAddingGalaxy, setIsAddingGalaxy] = useState(false);
+  const [rightClickMenu, setRightClickMenu] = useState();
+
+  const ref = useRef(null)
+
+  const onNodeContextMenu = useCallback(
+    (event, node) => {
+      event.preventDefault();
+      const pane = ref.current.getBoundingClientRect();
+      setRightClickMenu({
+        id: node.id,
+        top: event.clientY < pane.height - 200 ? event.clientY : undefined,
+        left: event.clientX < pane.width - 200 ? event.clientX : undefined,
+        right: event.clientX >= pane.width - 200 ? pane.width - event.clientX : undefined,
+        bottom: event.clientY >= pane.height - 200 ? pane.height - event.clientY : undefined,
+        category: node?.data.nodeCategory,
+        label: node?.data.label
+      });
+    },
+    [setRightClickMenu],
+  );
 
   const handleGalaxyResize = async (galaxyId, params) => {
     if (!token) return;
@@ -79,6 +100,44 @@ function Boards() {
       console.error("Resize Update Error:", error);
     }
   };
+
+  const handleNodeDelete = async ({ id, category, label }) =>{
+    if(!token) return;
+    let url="";
+    if(category=="asset"){
+      url=`http://127.0.0.1:8000/api/workspace/board/galaxy/asset/${id}/`;
+    }else{
+      url=`http://127.0.0.1:8000/api/workspace/board/galaxy/${id}/`;
+    }
+    try{
+      const response = await authFetch(
+        url,
+        {
+          method: "DELETE",
+          headers: {
+            "Content-Type": "application/json",
+          },
+        }
+      );
+      if(response.ok){
+        if(category==="asset"){
+          setNodes((nds)=>nds.filter((n) => n.id !== id))
+        }else if(category=="galaxy"){
+          setNodes((nds)=>nds.filter((n) => n.id !== id && n.parentId !== id))
+          setBoard((prev) => prev ? { ...prev, galaxies: prev.galaxies.filter((g) => String(g.id) !== id) } : prev)
+        }
+        
+        console.log("Deleted: ",label)
+      }
+      if(!response.ok){
+        throw new Error(`Failed to delete node (${response.status})`);
+      }
+    }catch(error){
+      console.error("Asset delete error: ", error);
+    }
+  }
+
+ 
 
   const handleAssetResize = async (assetId, params) => {
     if (!token) return;
@@ -333,7 +392,7 @@ function Boards() {
   }, [token]);
 
   return (
-    <div className="relative w-screen h-screen bg-slate-50">
+    <div ref={ref} className="relative w-screen h-screen bg-slate-50">
       {board && (
         <div className="absolute top-4 left-4 z-10 rounded-lg bg-white/80 backdrop-blur px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm border border-slate-200">
           {board.company} · {board.board}
@@ -344,6 +403,11 @@ function Boards() {
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onNodeDragStop={handleNodeDragStop}
+        onPaneClick={() => setRightClickMenu(null)}
+        onMoveStart={() => setRightClickMenu(null)}
+        onPaneContextMenu={(e) => { e.preventDefault(); setRightClickMenu(null); }}
+        onNodeContextMenu={onNodeContextMenu}
+        onNodeClick={() => setRightClickMenu(null)}
         nodeExtent={BOARD_BOUNDS}
         translateExtent={BOARD_BOUNDS}
         defaultViewport={{ x: 0, y: 0, zoom: 0.85 }}
@@ -351,6 +415,12 @@ function Boards() {
         maxZoom={1.5}
       >
         <Background variant="dots" gap={20} size={2} color="#cbd5e1" />
+        {rightClickMenu && <ContextMenu 
+          {...rightClickMenu}
+          
+          onClose={() => setRightClickMenu(null)}
+          onDelete={handleNodeDelete}  
+        />}
         <Controls />
         <Panel className="bg-white/90 backdrop-blur border border-black shadow-md rounded-full px-4 py-2" position="bottom-center">
           <Dialog
