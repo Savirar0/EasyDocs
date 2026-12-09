@@ -38,6 +38,8 @@ class Asset(models.Model):
     file = models.FileField(upload_to='assets/')
     x_position = models.DecimalField(max_digits=8, decimal_places=2, blank=False)
     y_position = models.DecimalField(max_digits=8, decimal_places=2, blank=False)
+    width = models.DecimalField(max_digits=8, decimal_places=2, blank=False)
+    height = models.DecimalField(max_digits=8, decimal_places=2, blank=False)
     uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
 
 

@@ -4,7 +4,7 @@ from .models import Asset, Galaxy, Board
 class AssetSerializer(serializers.ModelSerializer):
     class Meta:
         model=Asset
-        fields = ['id', 'galaxy', 'title', 'file', 'x_position', 'y_position', 'uploaded_by']
+        fields = ['id', 'galaxy', 'title', 'file', 'x_position', 'y_position', 'width', 'height', 'uploaded_by']
         read_only_fields = ['uploaded_by']
 
 class GalaxySerializer(serializers.ModelSerializer):
