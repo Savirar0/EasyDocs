@@ -80,7 +80,8 @@ class AssetView(APIView):
         return Response({"Success":"False", "errors":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
     def patch(self, request, pk):
-        asset_instance = get_object_or_404(Asset, id=pk)
+        company=request.auth.get("company_id")
+        asset_instance = get_object_or_404(Asset, id=pk, galaxy__board__company=company)
         serializer = AssetSerializer(asset_instance, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save(uploaded_by=request.user)
@@ -89,7 +90,8 @@ class AssetView(APIView):
         return Response({"Success":"False", "errors":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, pk):
-        asset_instance = get_object_or_404(Asset, id=pk, galaxy__board__company=request.user.company)
+        company=request.auth.get("company_id")
+        asset_instance = get_object_or_404(Asset, id=pk, galaxy__board__company=company)
         asset_instance.file.delete(save=False)  
         asset_instance.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -104,7 +106,8 @@ class GalaxyView(APIView):
         return Response({"Success":"False", "errors":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
     def patch(self, request, pk):
-        galaxy_instance = get_object_or_404(Galaxy, id=pk)
+        company_id = request.auth.get("company_id")
+        galaxy_instance = get_object_or_404(Galaxy, id=pk, board__company=company_id)
         serializer = GalaxySerializer(galaxy_instance, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save()
@@ -112,7 +115,8 @@ class GalaxyView(APIView):
         return Response({"Success":"False", "errors":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, pk):
-            galaxy_instance = get_object_or_404(Galaxy, id=pk, board__company=request.user.company)
+            company_id = request.auth.get("company_id")
+            galaxy_instance = get_object_or_404(Galaxy, id=pk, board__company=company_id)
             galaxy_instance.delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
                
