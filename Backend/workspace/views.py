@@ -87,6 +87,12 @@ class AssetView(APIView):
             return Response({"Success":"True", "data":serializer.data}, status=status.HTTP_200_OK)
         
         return Response({"Success":"False", "errors":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, pk):
+        asset_instance = get_object_or_404(Asset, id=pk, galaxy__board__company=request.user.company)
+        asset_instance.file.delete(save=False)  
+        asset_instance.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
         
 class GalaxyView(APIView):
     permission_classes = [IsAuthenticated]
@@ -104,4 +110,9 @@ class GalaxyView(APIView):
             serializer.save()
             return Response({"Success":"True", "data":serializer.data}, status=status.HTTP_200_OK)
         return Response({"Success":"False", "errors":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, pk):
+            galaxy_instance = get_object_or_404(Galaxy, id=pk, board__company=request.user.company)
+            galaxy_instance.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
                
