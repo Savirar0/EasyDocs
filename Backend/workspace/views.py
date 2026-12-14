@@ -5,8 +5,13 @@ from rest_framework import status
 from rest_framework.response import Response
 from django.contrib.auth.models import User
 from django.db.models import Count
-from .models import Asset, Board, Galaxy
-from .serializers import AssetSerializer, GalaxySerializer, BoardSerializer
+from .models import Asset, Board, BrowserTabs, Galaxy
+from .serializers import (
+    AssetSerializer,
+    BrowserTabsSerializer,
+    GalaxySerializer,
+    BoardSerializer,
+)
 
 
 # Create your views here.
@@ -34,7 +39,10 @@ class BoardView(APIView):
         else:
             board = get_object_or_404(Board, company=company, board_type="PRIMARY")
 
-        galaxies = Galaxy.objects.filter(board=board).prefetch_related('assets')
+        galaxies = Galaxy.objects.filter(board=board).prefetch_related(
+            'assets',
+            'browsertabs',
+        )
 
         galaxies_response = []
         for g in galaxies:
@@ -51,6 +59,10 @@ class BoardView(APIView):
                 } 
                 for asset in g.assets.all()
             ]
+            browser_tabs = BrowserTabsSerializer(
+                g.browsertabs.all(),
+                many=True,
+            ).data
             galaxies_response.append({
                 "id": g.id,
                 "name": g.name,
@@ -58,15 +70,22 @@ class BoardView(APIView):
                 "y_position": g.y_position,
                 "width": g.width,
                 "height": g.height,
-                "assets": assets
+                "assets": assets,
+                "browsertabs": browser_tabs,
             })
+
+        board_browser_tabs = BrowserTabsSerializer(
+            BrowserTabs.objects.filter(board=board, galaxy__isnull=True),
+            many=True,
+        ).data
 
         return Response({
             "company": company.name,
             "id": board.id,
             "board": board.name,
             "board_type": board.board_type,
-            "galaxies": galaxies_response
+            "galaxies": galaxies_response,
+            "browsertabs": board_browser_tabs,
         }, status=status.HTTP_200_OK)
 
 class AssetView(APIView):
@@ -119,4 +138,57 @@ class GalaxyView(APIView):
             galaxy_instance = get_object_or_404(Galaxy, id=pk, board__company=company_id)
             galaxy_instance.delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
+
+class BrowserTabsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = BrowserTabsSerializer(
+            data=request.data,
+            context={'request': request},
+        )
+        if serializer.is_valid():
+            serializer.save(created_by=request.user)
+            return Response(
+                {"Success": "True", "data": serializer.data},
+                status=status.HTTP_201_CREATED,
+            )
+        return Response(
+            {"Success": "False", "errors": serializer.errors},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def patch(self, request, pk):
+        company = request.user.userprofile.company
+        browser_tab = get_object_or_404(
+            BrowserTabs,
+            id=pk,
+            board__company=company,
+        )
+        serializer = BrowserTabsSerializer(
+            browser_tab,
+            data=request.data,
+            partial=True,
+            context={'request': request},
+        )
+        if serializer.is_valid():
+            serializer.save()
+            return Response(
+                {"Success": "True", "data": serializer.data},
+                status=status.HTTP_200_OK,
+            )
+        return Response(
+            {"Success": "False", "errors": serializer.errors},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def delete(self, request, pk):
+        company = request.user.userprofile.company
+        browser_tab = get_object_or_404(
+            BrowserTabs,
+            id=pk,
+            board__company=company,
+        )
+        browser_tab.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
                
