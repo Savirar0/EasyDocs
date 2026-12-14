@@ -5,6 +5,14 @@ from rest_framework import status
 from rest_framework.response import Response
 from django.contrib.auth.models import User
 from django.db.models import Count
+import logging
+from urllib.parse import urlsplit
+from .link_metadata import (
+    MetadataFetchError,
+    UnsafeLinkError,
+    fallback_metadata,
+    fetch_link_metadata,
+)
 from .models import Asset, Board, BrowserTabs, Galaxy
 from .serializers import (
     AssetSerializer,
@@ -12,6 +20,46 @@ from .serializers import (
     GalaxySerializer,
     BoardSerializer,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _fetch_browser_tab_metadata(url):
+    try:
+        return fetch_link_metadata(url)
+    except MetadataFetchError as error:
+        logger.info(
+            "Could not fetch link preview from %s: %s",
+            urlsplit(url).hostname,
+            error,
+        )
+        return fallback_metadata(url)
+
+
+def _save_browser_tab_metadata(browser_tab, metadata):
+    browser_tab.title = metadata["title"]
+    browser_tab.description = metadata["description"]
+    browser_tab.preview_image = (
+        metadata["preview_image"]
+        if metadata["preview_image"] and len(metadata["preview_image"]) <= 2048
+        else None
+    )
+    browser_tab.favicon_url = (
+        metadata["favicon_url"]
+        if metadata["favicon_url"] and len(metadata["favicon_url"]) <= 2048
+        else None
+    )
+    if "url" in metadata:
+        browser_tab.url = metadata["url"]
+    browser_tab.save(
+        update_fields=[
+            "title",
+            "description",
+            "preview_image",
+            "favicon_url",
+            "url",
+        ]
+    )
 
 
 # Create your views here.
@@ -148,7 +196,24 @@ class BrowserTabsView(APIView):
             context={'request': request},
         )
         if serializer.is_valid():
-            serializer.save(created_by=request.user)
+            url = serializer.validated_data.get("url")
+            metadata = None
+            if url:
+                try:
+                    metadata = _fetch_browser_tab_metadata(url)
+                except UnsafeLinkError as error:
+                    return Response(
+                        {"Success": "False", "errors": {"url": [str(error)]}},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            browser_tab = serializer.save(created_by=request.user)
+            if metadata:
+                _save_browser_tab_metadata(browser_tab, metadata)
+                serializer = BrowserTabsSerializer(
+                    browser_tab,
+                    context={'request': request},
+                )
             return Response(
                 {"Success": "True", "data": serializer.data},
                 status=status.HTTP_201_CREATED,
@@ -172,7 +237,37 @@ class BrowserTabsView(APIView):
             context={'request': request},
         )
         if serializer.is_valid():
+            url_was_provided = "url" in serializer.validated_data
+            url = serializer.validated_data.get("url")
+            metadata = None
+            if url_was_provided and url:
+                try:
+                    metadata = _fetch_browser_tab_metadata(url)
+                except UnsafeLinkError as error:
+                    return Response(
+                        {"Success": "False", "errors": {"url": [str(error)]}},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
             serializer.save()
+            if url_was_provided:
+                if url:
+                    _save_browser_tab_metadata(browser_tab, metadata)
+                else:
+                    browser_tab.description = ""
+                    browser_tab.preview_image = None
+                    browser_tab.favicon_url = None
+                    browser_tab.save(
+                        update_fields=[
+                            "description",
+                            "preview_image",
+                            "favicon_url",
+                        ]
+                    )
+                serializer = BrowserTabsSerializer(
+                    browser_tab,
+                    context={'request': request},
+                )
             return Response(
                 {"Success": "True", "data": serializer.data},
                 status=status.HTTP_200_OK,

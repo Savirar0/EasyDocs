@@ -17,14 +17,18 @@ export default function ContextMenu({
     <div
       style={{ top, left, right, bottom }}
       onContextMenu={(e) => e.preventDefault()}
-      className="absolute z-50 min-w-[170px] overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+      className="absolute z-50 min-w-42.5 overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
     >
       <div className="border-b border-slate-100 px-2.5 py-1.5">
-        <p className="max-w-[180px] truncate text-xs font-semibold text-slate-800">
+        <p className="max-w-45 truncate text-xs font-semibold text-slate-800">
           {label || "Untitled"}
         </p>
         <p className="text-[10px] uppercase tracking-wider text-slate-400">
-          {category === "galaxy" ? "Galaxy" : "Asset"}
+          {category === "galaxy"
+            ? "Galaxy"
+            : category === "browserTab"
+              ? "Browser tab"
+              : "Asset"}
         </p>
       </div>
 
