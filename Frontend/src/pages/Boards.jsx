@@ -40,7 +40,6 @@ import GalaxyComponent from "@/components/GalaxyComponent";
 import AssetComponent from "@/components/AssetComponent";
 import ContextMenu from "@/components/ContextMenu";
 import BrowserTab from "@/components/BrowserTab";
-import { height } from "node_modules/@base-ui/react/drawer/popup/DrawerPopupCssVars.mjs";
 
 const BOARD_WIDTH = 5000;
 const BOARD_HEIGHT = 3000;
@@ -247,57 +246,48 @@ function Boards() {
   const handleBrowserTabDefaultResize = async (browserTabId, params) => {
     if (!token) throw new Error("You must be signed in to resize this tab.");
     const dimensions = {
-      x_position: Math.round(params.x),
-      y_position: Math.round(params.y),
       width: Math.round(params.width),
       height: Math.round(params.height),
       def_height: Math.round(params.defaultHeight),
       def_width: Math.round(params.defaultWidth),
     };
     if (dimensions.width!=dimensions.def_width || dimensions.height!=dimensions.def_height){
-      try {
-        const response = await authFetch(
-          `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
-          {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
+      const response = await authFetch(
+        `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            width: dimensions.def_width,
+            height: dimensions.def_height,
+          }),
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`Failed to save browser tab dimensions (${response.status})`);
+      }
+      setNodes((currentNodes) => currentNodes.map((node) => (
+        node.id === String(browserTabId)
+          ? {
+              ...node,
               width: dimensions.def_width,
               height: dimensions.def_height,
-
-            }),
-          }
-        );
-
-        if (!response.ok) {
-          throw new Error(`Failed to save browser tab dimensions (${response.status})`);
-        }
-        setNodes((currentNodes) => currentNodes.map((node) => (
-          node.id === String(browserTabId)
-            ? {
-                ...node,
-                position: {
-                  x: dimensions.x_position,
-                  y: dimensions.y_position,
-                },
-                style: {
-                  ...node.style,
-                  width: dimensions.def_width,
-                  height: dimensions.def_height,
-                },
-                data: {
-                  ...node.data,
-                  width: dimensions.def_width,
-                  height: dimensions.def_height,
-                },
-              }
-            : node
-        )));
-      } catch (error) {
-        console.error("Browser tab resize update error:", error);
-      }
+              style: {
+                ...node.style,
+                width: dimensions.def_width,
+                height: dimensions.def_height,
+              },
+              data: {
+                ...node.data,
+                width: dimensions.def_width,
+                height: dimensions.def_height,
+              },
+            }
+          : node
+      )));
     }
     
   };
