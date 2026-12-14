@@ -43,3 +43,18 @@ class Asset(models.Model):
     uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
 
 
+class BrowserTabs(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, unique=True, editable=False)
+    board = models.ForeignKey(Board, on_delete=models.CASCADE, related_name='browsertabs')
+    galaxy = models.ForeignKey(Galaxy, on_delete=models.CASCADE, related_name='browsertabs', null=True, blank=True)
+    title = models.CharField(max_length=500, blank=False)
+    url = models.URLField(max_length=2048, blank=True, null=True)
+    x_position = models.DecimalField(max_digits=8, decimal_places=2, blank=False)
+    y_position = models.DecimalField(max_digits=8, decimal_places=2, blank=False)
+    width = models.DecimalField(default=220, max_digits=8, decimal_places=2, blank=False)
+    height = models.DecimalField(default=180, max_digits=8, decimal_places=2, blank=False)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    
+
+
+

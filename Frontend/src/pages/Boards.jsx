@@ -30,8 +30,8 @@ import GalaxyComponent from "@/components/GalaxyComponent";
 import AssetComponent from "@/components/AssetComponent";
 import ContextMenu from "@/components/ContextMenu";
 
-const BOARD_WIDTH = 3000;
-const BOARD_HEIGHT = 2000;
+const BOARD_WIDTH = 5000;
+const BOARD_HEIGHT = 3000;
 const BOARD_BOUNDS = [
   [0, 0],
   [BOARD_WIDTH, BOARD_HEIGHT],
@@ -413,6 +413,7 @@ function Boards() {
         defaultViewport={{ x: 0, y: 0, zoom: 0.85 }}
         minZoom={0.4}
         maxZoom={1.5}
+        proOptions={{ hideAttribution: true }}
       >
         <Background variant="dots" gap={20} size={2} color="#cbd5e1" />
         {rightClickMenu && <ContextMenu 
