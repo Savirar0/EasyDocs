@@ -208,6 +208,9 @@ class BrowserTabsView(APIView):
                     )
 
             browser_tab = serializer.save(created_by=request.user)
+            browser_tab.default_width = browser_tab.width
+            browser_tab.default_height = browser_tab.height
+            browser_tab.save(update_fields=['default_width', 'default_height'])
             if metadata:
                 _save_browser_tab_metadata(browser_tab, metadata)
                 serializer = BrowserTabsSerializer(

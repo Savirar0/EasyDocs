@@ -56,7 +56,8 @@ class BrowserTabs(models.Model):
     y_position = models.DecimalField(max_digits=8, decimal_places=2, blank=False)
     width = models.DecimalField(default=220, max_digits=8, decimal_places=2, blank=False)
     height = models.DecimalField(default=180, max_digits=8, decimal_places=2, blank=False)
+    default_width = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    default_height = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
     
-
 

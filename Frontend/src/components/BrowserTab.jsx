@@ -51,6 +51,9 @@ function BrowserTab({ id, data, selected }) {
   const [imageFailed, setImageFailed] = useState(false);
   const [faviconFailed, setFaviconFailed] = useState(false);
   const [frameFailed, setFrameFailed] = useState(false);
+  const isDefaultSize =
+    Number(data?.width) === Number(data?.defaultWidth)
+    && Number(data?.height) === Number(data?.defaultHeight);
 
   useEffect(() => {
     setSearchValue(url);
@@ -141,10 +144,11 @@ function BrowserTab({ id, data, selected }) {
                 <button
                   type="button"
                   role="menuitem"
-                  className="w-full rounded-md px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                  disabled={isDefaultSize}
+                  className="w-full rounded-md px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
                   onClick={async () => {
                     try {
-                      await data?.onFitToScreen?.(id, data?.galaxyId);
+                      await data?.onDefaultResize?.(id, data?.galaxyId);
                       setMenuOpen(false);
                       setNavigationError("");
                     } catch (error) {
@@ -152,7 +156,7 @@ function BrowserTab({ id, data, selected }) {
                     }
                   }}
                 >
-                  Fit to screen
+                  Default resize
                 </button>
                 <button
                   type="button"
@@ -161,11 +165,28 @@ function BrowserTab({ id, data, selected }) {
                   aria-expanded={moveMenuOpen}
                   onClick={() => setMoveMenuOpen((open) => !open)}
                 >
-                  Move to galaxy
+                  Move
                 </button>
                 {moveMenuOpen && (
-                  <div className="my-1 max-h-36 overflow-y-auto border-y border-slate-100 py-1" role="group" aria-label="Choose a galaxy">
-                    {data?.galaxies?.length ? data.galaxies.map((galaxy) => (
+                  <div className="my-1 max-h-44 overflow-y-auto border-y border-slate-100 py-1" role="group" aria-label="Choose a destination">
+                    <button
+                      type="button"
+                      disabled={!data?.galaxyId}
+                      className="w-full rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-default disabled:text-slate-400"
+                      onClick={async () => {
+                        try {
+                          await data?.onMoveToBoard?.(id);
+                          setMoveMenuOpen(false);
+                          setMenuOpen(false);
+                          setNavigationError("");
+                        } catch (error) {
+                          setNavigationError(error.message || "Could not move this tab.");
+                        }
+                      }}
+                    >
+                      Board
+                    </button>
+                    {data?.galaxies?.map((galaxy) => (
                       <button
                         key={galaxy.id}
                         type="button"
@@ -184,22 +205,12 @@ function BrowserTab({ id, data, selected }) {
                       >
                         {galaxy.name || "Untitled galaxy"}
                       </button>
-                    )) : (
+                    ))}
+                    {!data?.galaxies?.length && (
                       <p className="px-2.5 py-2 text-xs text-slate-500">No galaxies on this board</p>
                     )}
                   </div>
                 )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="w-full rounded-md px-2.5 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setDeleteOpen(true);
-                  }}
-                >
-                  Delete tab
-                </button>
               </div>
             )}
             <button

@@ -71,6 +71,22 @@ class BrowserTabsViewTests(TestCase):
         self.assertIsNone(browser_tab.galaxy)
         self.assertIsNone(browser_tab.url)
         self.assertEqual(browser_tab.created_by, self.user)
+        self.assertEqual(browser_tab.default_width, browser_tab.width)
+        self.assertEqual(browser_tab.default_height, browser_tab.height)
+
+        initial_size = (browser_tab.default_width, browser_tab.default_height)
+        patch_response = self.client.patch(
+            reverse('browser-tabs-detail', args=[browser_tab.id]),
+            {'width': 440, 'height': 440},
+            format='json',
+        )
+
+        self.assertEqual(patch_response.status_code, 200)
+        browser_tab.refresh_from_db()
+        self.assertEqual(
+            (browser_tab.default_width, browser_tab.default_height),
+            initial_size,
+        )
 
     def test_patch_can_move_tab_into_a_galaxy_and_update_its_url(self):
         browser_tab = BrowserTabs.objects.create(

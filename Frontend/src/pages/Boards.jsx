@@ -40,9 +40,11 @@ import GalaxyComponent from "@/components/GalaxyComponent";
 import AssetComponent from "@/components/AssetComponent";
 import ContextMenu from "@/components/ContextMenu";
 import BrowserTab from "@/components/BrowserTab";
+import { height } from "node_modules/@base-ui/react/drawer/popup/DrawerPopupCssVars.mjs";
 
 const BOARD_WIDTH = 5000;
 const BOARD_HEIGHT = 3000;
+const DEFAULT_BROWSER_TAB_SIZE = { width: 440, height: 440 };
 const BOARD_BOUNDS = [
   [0, 0],
   [BOARD_WIDTH, BOARD_HEIGHT],
@@ -83,30 +85,21 @@ function Boards() {
   const ref = useRef(null)
   const flowInstanceRef = useRef(null);
 
-  const getBrowserTabFitSize = (galaxyId = null) => {
-    const flowElement = ref.current?.querySelector(".react-flow");
-    const zoom = flowInstanceRef.current?.getZoom?.() || 0.85;
-    const availableWidth = flowElement?.clientWidth || window.innerWidth;
-    const availableHeight = flowElement?.clientHeight || window.innerHeight;
-    let width = Math.round((availableWidth * 0.86) / zoom);
-    let height = Math.round((availableHeight * 0.82) / zoom);
-
-    width = Math.min(width, BOARD_WIDTH - 80);
-    height = Math.min(height, BOARD_HEIGHT - 80);
-
-    if (galaxyId) {
-      const galaxy = board?.galaxies?.find(
-        (item) => String(item.id) === String(galaxyId)
-      );
-      if (galaxy) {
-        width = Math.min(width, Number(galaxy.width) - 32);
-        height = Math.min(height, Number(galaxy.height) - 80);
-      }
-    }
+  const getBrowserTabDefaultSize = (galaxyId = null, galaxies = board?.galaxies) => {
+    const galaxy = galaxyId && galaxies?.find(
+      (item) => String(item.id) === String(galaxyId)
+    );
+    if (!galaxy) return DEFAULT_BROWSER_TAB_SIZE;
 
     return {
-      width: Math.max(300, width),
-      height: Math.max(240, height),
+      width: Math.max(
+        300,
+        Math.min(DEFAULT_BROWSER_TAB_SIZE.width, Number(galaxy.width) - 32)
+      ),
+      height: Math.max(
+        240,
+        Math.min(DEFAULT_BROWSER_TAB_SIZE.height, Number(galaxy.height) - 80)
+      ),
     };
   };
 
@@ -210,81 +203,6 @@ function Boards() {
       height: Math.round(params.height),
     };
 
-    const handleBrowserTabFitToScreen = async (browserTabId, galaxyId) => {
-      if (!token) throw new Error("You must be signed in to resize this tab.");
-
-      const fitSize = getBrowserTabFitSize(galaxyId);
-      const currentNode = nodes.find((node) => node.id === String(browserTabId));
-      if (!currentNode) throw new Error("Browser tab could not be found.");
-
-      const position = galaxyId
-        ? { x: 20, y: 56 }
-        : {
-            x: Math.min(
-              Math.max(currentNode.position.x, 0),
-              BOARD_WIDTH - fitSize.width
-            ),
-            y: Math.min(
-              Math.max(currentNode.position.y, 0),
-              BOARD_HEIGHT - fitSize.height
-            ),
-          };
-      const dimensions = {
-        ...position,
-        width: fitSize.width,
-        height: fitSize.height,
-      };
-
-      const response = await authFetch(
-        `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            x_position: dimensions.x,
-            y_position: dimensions.y,
-            width: dimensions.width,
-            height: dimensions.height,
-          }),
-        }
-      );
-      const result = response.status === 204 ? {} : await response.json();
-      if (!response.ok) {
-        throw new Error(
-          `Failed to fit browser tab to screen (${response.status})`
-        );
-      }
-
-      setNodes((currentNodes) => currentNodes.map((node) => (
-        node.id === String(browserTabId)
-          ? {
-              ...node,
-              position,
-              style: {
-                ...node.style,
-                width: dimensions.width,
-                height: dimensions.height,
-              },
-            }
-          : node
-      )));
-      if (result.data) {
-        const updatedTab = result.data;
-        setBoard((currentBoard) => currentBoard ? {
-          ...currentBoard,
-          browsertabs: (currentBoard.browsertabs || []).map((tab) => (
-            String(tab.id) === String(browserTabId) ? updatedTab : tab
-          )),
-          galaxies: (currentBoard.galaxies || []).map((galaxy) => ({
-            ...galaxy,
-            browsertabs: (galaxy.browsertabs || []).map((tab) => (
-              String(tab.id) === String(browserTabId) ? updatedTab : tab
-            )),
-          })),
-        } : currentBoard);
-      }
-    };
-
     try {
       const response = await authFetch(
         `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
@@ -313,12 +231,75 @@ function Boards() {
                 width: dimensions.width,
                 height: dimensions.height,
               },
+              data: {
+                ...node.data,
+                width: dimensions.width,
+                height: dimensions.height,
+              },
             }
           : node
       )));
     } catch (error) {
       console.error("Browser tab resize update error:", error);
     }
+  };
+
+  const handleBrowserTabDefaultResize = async (browserTabId, params) => {
+    if (!token) throw new Error("You must be signed in to resize this tab.");
+    const dimensions = {
+      x_position: Math.round(params.x),
+      y_position: Math.round(params.y),
+      width: Math.round(params.width),
+      height: Math.round(params.height),
+      def_height: Math.round(params.defaultHeight),
+      def_width: Math.round(params.defaultWidth),
+    };
+    if (dimensions.width!=dimensions.def_width || dimensions.height!=dimensions.def_height){
+      try {
+        const response = await authFetch(
+          `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
+          {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              width: dimensions.def_width,
+              height: dimensions.def_height,
+
+            }),
+          }
+        );
+
+        if (!response.ok) {
+          throw new Error(`Failed to save browser tab dimensions (${response.status})`);
+        }
+        setNodes((currentNodes) => currentNodes.map((node) => (
+          node.id === String(browserTabId)
+            ? {
+                ...node,
+                position: {
+                  x: dimensions.x_position,
+                  y: dimensions.y_position,
+                },
+                style: {
+                  ...node.style,
+                  width: dimensions.def_width,
+                  height: dimensions.def_height,
+                },
+                data: {
+                  ...node.data,
+                  width: dimensions.def_width,
+                  height: dimensions.def_height,
+                },
+              }
+            : node
+        )));
+      } catch (error) {
+        console.error("Browser tab resize update error:", error);
+      }
+    }
+    
   };
 
   const deleteBrowserTab = async (browserTabId) => {
@@ -387,6 +368,9 @@ function Boards() {
 
   const handleBrowserTabMoveToGalaxy = async (browserTabId, galaxyId) => {
     if (!token) throw new Error("You must be signed in to move this tab.");
+    const targetGalaxy = board?.galaxies?.find(
+      (galaxy) => String(galaxy.id) === String(galaxyId)
+    );
 
     const response = await authFetch(
       `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
@@ -419,6 +403,12 @@ function Boards() {
               x: Number(updatedTab.x_position),
               y: Number(updatedTab.y_position),
             },
+            data: {
+              ...node.data,
+              galaxyId,
+              galaxyWidth: targetGalaxy?.width ?? node.data?.galaxyWidth,
+              galaxyHeight: targetGalaxy?.height ?? node.data?.galaxyHeight,
+            },
           }
         : node
     )));
@@ -433,6 +423,76 @@ function Boards() {
           (tab) => String(tab.id) !== String(browserTabId)
         ).concat(
           String(galaxy.id) === String(galaxyId) ? [updatedTab] : []
+        ),
+      })),
+    } : currentBoard);
+  };
+
+  const handleBrowserTabMoveToBoard = async (browserTabId) => {
+    if (!token) throw new Error("You must be signed in to move this tab.");
+
+    const currentNode = nodes.find((node) => node.id === String(browserTabId));
+    if (!currentNode) throw new Error("Browser tab could not be found.");
+    const openPlacement = findOpenBrowserTabPlacement({
+      width: Number(currentNode.style?.width) || DEFAULT_BROWSER_TAB_SIZE.width,
+      height: Number(currentNode.style?.height) || DEFAULT_BROWSER_TAB_SIZE.height,
+    }, String(browserTabId));
+    if (!openPlacement) {
+      throw new Error("No open area is available on the board for this tab.");
+    }
+
+    const response = await authFetch(
+      `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          galaxy: null,
+          x_position: openPlacement.position.x,
+          y_position: openPlacement.position.y,
+          width: openPlacement.size.width,
+          height: openPlacement.size.height,
+        }),
+      }
+    );
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(
+        result.errors?.galaxy?.[0]
+          || `Failed to move browser tab (${response.status})`
+      );
+    }
+
+    const updatedTab = result.data;
+    setNodes((currentNodes) => currentNodes.map((node) => {
+      if (node.id !== String(browserTabId)) return node;
+      return {
+        ...node,
+        parentId: undefined,
+        extent: undefined,
+        position: openPlacement.position,
+        style: {
+          ...node.style,
+          width: openPlacement.size.width,
+          height: openPlacement.size.height,
+        },
+        data: {
+          ...node.data,
+          galaxyId: null,
+          galaxyWidth: null,
+          galaxyHeight: null,
+          width: openPlacement.size.width,
+          height: openPlacement.size.height,
+        },
+      };
+    }));
+    setBoard((currentBoard) => currentBoard ? {
+      ...currentBoard,
+      browsertabs: (currentBoard.browsertabs || []).concat(updatedTab),
+      galaxies: (currentBoard.galaxies || []).map((galaxy) => ({
+        ...galaxy,
+        browsertabs: (galaxy.browsertabs || []).filter(
+          (tab) => String(tab.id) !== String(browserTabId)
         ),
       })),
     } : currentBoard);
@@ -542,8 +602,19 @@ function Boards() {
             onResizeEnd: handleBrowserTabResize,
             onNavigate: handleBrowserTabNavigate,
             onDelete: deleteBrowserTab,
-            onFitToScreen: handleBrowserTabFitToScreen,
+            onDefaultResize: handleBrowserTabDefaultResize,
             onMoveToGalaxy: handleBrowserTabMoveToGalaxy,
+            onMoveToBoard: handleBrowserTabMoveToBoard,
+            width: Number(browsertab.width) || DEFAULT_BROWSER_TAB_SIZE.width,
+            height: Number(browsertab.height) || DEFAULT_BROWSER_TAB_SIZE.height,
+            defaultWidth: Number(
+              browsertab.default_width
+                ?? getBrowserTabDefaultSize(galaxy.id, galaxiesList).width
+            ),
+            defaultHeight: Number(
+              browsertab.default_height
+                ?? getBrowserTabDefaultSize(galaxy.id, galaxiesList).height
+            ),
             galaxyId: galaxy.id,
             galaxyWidth: galaxy.width,
             galaxyHeight: galaxy.height,
@@ -583,8 +654,13 @@ function Boards() {
           onResizeEnd: handleBrowserTabResize,
           onNavigate: handleBrowserTabNavigate,
           onDelete: deleteBrowserTab,
-          onFitToScreen: handleBrowserTabFitToScreen,
+          onDefaultResize: handleBrowserTabDefaultResize,
           onMoveToGalaxy: handleBrowserTabMoveToGalaxy,
+          onMoveToBoard: handleBrowserTabMoveToBoard,
+          width,
+          height,
+          defaultWidth: Number(browserTab.default_width ?? width),
+          defaultHeight: Number(browserTab.default_height ?? height),
           galaxyId: null,
           galaxyWidth: null,
           galaxyHeight: null,
@@ -624,6 +700,113 @@ function Boards() {
           return { x, y };
         }
       }
+    }
+
+    return null;
+  };
+
+  const findOpenBrowserTabPosition = (
+    width,
+    height,
+    gap = 12,
+    excludedNodeId = null
+  ) => {
+    const obstacles = nodes.filter(
+      (node) => node.id !== excludedNodeId && (
+        node.data?.nodeCategory === "galaxy"
+          || (node.data?.nodeCategory === "browserTab" && !node.parentId)
+      )
+    );
+    const xCandidates = new Set([40, 0, BOARD_WIDTH - width]);
+    const yCandidates = new Set([40, 0, BOARD_HEIGHT - height]);
+
+    obstacles.forEach((node) => {
+      const fallbackSize = node.data?.nodeCategory === "browserTab"
+        ? { width: 420, height: 320 }
+        : { width: 500, height: 500 };
+      const nodeWidth = Number(node.style?.width) || fallbackSize.width;
+      const nodeHeight = Number(node.style?.height) || fallbackSize.height;
+      xCandidates.add(node.position.x + nodeWidth + gap);
+      xCandidates.add(node.position.x - width - gap);
+      yCandidates.add(node.position.y + nodeHeight + gap);
+      yCandidates.add(node.position.y - height - gap);
+    });
+
+    const inBounds = (value, max) => value >= 0 && value <= max;
+    const xPositions = [...xCandidates]
+      .filter((x) => inBounds(x, BOARD_WIDTH - width))
+      .sort((a, b) => Math.abs(a - 40) - Math.abs(b - 40));
+    const yPositions = [...yCandidates]
+      .filter((y) => inBounds(y, BOARD_HEIGHT - height))
+      .sort((a, b) => Math.abs(a - 40) - Math.abs(b - 40));
+
+    for (const y of yPositions) {
+      for (const x of xPositions) {
+        const collides = obstacles.some((node) => {
+          const fallbackSize = node.data?.nodeCategory === "browserTab"
+            ? { width: 420, height: 320 }
+            : { width: 500, height: 500 };
+          const nodeWidth = Number(node.style?.width) || fallbackSize.width;
+          const nodeHeight = Number(node.style?.height) || fallbackSize.height;
+          return (
+            x < node.position.x + nodeWidth + gap &&
+            x + width > node.position.x - gap &&
+            y < node.position.y + nodeHeight + gap &&
+            y + height > node.position.y - gap
+          );
+        });
+
+        if (!collides) return { x, y };
+      }
+    }
+
+    return null;
+  };
+
+  const findOpenBrowserTabPlacement = (preferredSize, excludedNodeId = null) => {
+    const minimumWidth = 300;
+    const minimumHeight = 240;
+    const sizes = [preferredSize];
+
+    for (
+      let width = preferredSize.width - 40;
+      width > minimumWidth;
+      width -= 40
+    ) {
+      sizes.push({ width, height: preferredSize.height });
+    }
+    sizes.push({ width: minimumWidth, height: preferredSize.height });
+
+    for (
+      let height = preferredSize.height - 32;
+      height > minimumHeight;
+      height -= 32
+    ) {
+      sizes.push({ width: preferredSize.width, height });
+    }
+    sizes.push({ width: preferredSize.width, height: minimumHeight });
+
+    for (let scale = 0.95; scale > 0; scale -= 0.05) {
+      sizes.push({
+        width: Math.max(minimumWidth, Math.round(preferredSize.width * scale)),
+        height: Math.max(minimumHeight, Math.round(preferredSize.height * scale)),
+      });
+    }
+    sizes.push({ width: minimumWidth, height: minimumHeight });
+
+    const checkedSizes = new Set();
+    for (const size of sizes) {
+      const key = `${size.width}x${size.height}`;
+      if (checkedSizes.has(key)) continue;
+      checkedSizes.add(key);
+
+      const position = findOpenBrowserTabPosition(
+        size.width,
+        size.height,
+        12,
+        excludedNodeId
+      );
+      if (position) return { position, size };
     }
 
     return null;
@@ -781,15 +964,18 @@ function Boards() {
     const galaxy = board.galaxies?.find(
       (item) => String(item.id) === String(galaxyId)
     );
-    const fitSize = getBrowserTabFitSize(galaxyId);
-    const openPosition = galaxy
-      ? { x: 20, y: 56 }
-      : findOpenGalaxyPosition(fitSize.width, fitSize.height);
+    const defaultSize = getBrowserTabDefaultSize(galaxyId);
+    const openPlacement = galaxy
+      ? { position: { x: 20, y: 56 }, size: defaultSize }
+      : findOpenBrowserTabPlacement(defaultSize);
+    const openPosition = openPlacement?.position;
 
     setIsAddingBrowserTab(true);
     try {
       if (!openPosition) {
-        throw new Error("There is no open space on the board for a browser tab.");
+        throw new Error(
+          "No open area of at least 300 × 240 px is available on the board."
+        );
       }
 
       const requestBody = {
@@ -797,8 +983,8 @@ function Boards() {
         title: formData.get("title"),
         x_position: openPosition.x,
         y_position: openPosition.y,
-        width: fitSize.width,
-        height: fitSize.height,
+        width: openPlacement.size.width,
+        height: openPlacement.size.height,
       };
       if (galaxyId) requestBody.galaxy = galaxyId;
       const requestedUrl = formData.get("url")?.trim();
