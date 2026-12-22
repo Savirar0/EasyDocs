@@ -5,13 +5,16 @@ from rest_framework import status
 from rest_framework.response import Response
 from django.contrib.auth.models import User
 from django.db.models import Count
+import requests
+from django.http import HttpResponse
+from django.utils.decorators import method_decorator
+from django.views.decorators.clickjacking import xframe_options_exempt
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.tokens import AccessToken
 import logging
 from urllib.parse import urlsplit
 from .link_metadata import (
-    MetadataFetchError,
     UnsafeLinkError,
-    fallback_metadata,
-    fetch_link_metadata,
 )
 from .models import Asset, Board, BrowserTabs, Galaxy
 from .serializers import (
@@ -20,46 +23,279 @@ from .serializers import (
     GalaxySerializer,
     BoardSerializer,
 )
-
+import html
+import ipaddress
+import json
+import re
+import socket
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
 logger = logging.getLogger(__name__)
 
 
-def _fetch_browser_tab_metadata(url):
+def validate_public_url(raw_url):
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raise ValueError("A valid URL is required.")
+
+    cleaned_url = raw_url.strip()
     try:
-        return fetch_link_metadata(url)
-    except MetadataFetchError as error:
-        logger.info(
-            "Could not fetch link preview from %s: %s",
-            urlsplit(url).hostname,
-            error,
+        parts = urlsplit(cleaned_url)
+        hostname = parts.hostname
+        raw_port = parts.port
+    except ValueError:
+        raise ValueError("This URL is not valid.")
+
+    scheme = parts.scheme.lower()
+    if scheme not in {"http", "https"} or not hostname:
+        raise ValueError("Only public HTTP and HTTPS URLs are allowed.")
+
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("Credentials in URLs are not allowed.")
+
+    default_port = 443 if scheme == "https" else 80
+    if raw_port is not None and raw_port != default_port:
+        raise ValueError("Only standard HTTP (80) and HTTPS (443) ports are allowed.")
+
+    port = raw_port or default_port
+
+    try:
+        records = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        raise ValueError("Could not resolve website host.")
+
+    if not records:
+        raise ValueError("Website host did not resolve to any IP address.")
+
+    for record in records:
+        ip_str = record[4][0].split("%", 1)[0]
+        if not ipaddress.ip_address(ip_str).is_global:
+            raise ValueError("Cannot access this URL as it is not a public address.")
+
+    return cleaned_url
+
+
+Special_HOSTS = {
+    "google.com",
+    "www.google.com",
+    "google.co.in",
+    "www.google.co.in",
+}
+
+
+def prepare_target_url(clean_url):
+    parts = urlsplit(clean_url)
+    if parts.hostname in Special_HOSTS and parts.path in {"", "/", "/search"}:
+        params = parse_qs(parts.query, keep_blank_values=True)
+        params["gbv"] = ["1"]
+        new_query = urlencode(params, doseq=True)
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, new_query, ""))
+    return clean_url
+
+
+
+
+def _strip_tag_attrs(match):
+    tag = match.group(0)
+    return re.sub(
+        r"""\s+integrity\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""",
+        "",
+        tag,
+        flags=re.IGNORECASE,
+    )
+
+
+def _strip_frame_targets(match):
+    tag = match.group(0)
+    return re.sub(
+        r"""\s+target\s*=\s*(?:"_(?:top|parent)"|'_(?:top|parent)'|_(?:top|parent))""",
+        "",
+        tag,
+        flags=re.IGNORECASE,
+    )
+
+
+def html_rewriter(html_text, final_url, proxy_base_url, tab_id, token):
+    # 1. Remove tags and attributes that break proxy rendering or escape the iframe
+    html_text = re.sub(r"<base\b[^>]*>", "", html_text, flags=re.IGNORECASE)
+    html_text = re.sub(
+        r"""<meta\b[^>]*http-equiv\s*=\s*["']?(?:content-security-policy(?:-report-only)?|x-frame-options)["']?[^>]*>""",
+        "",
+        html_text,
+        flags=re.IGNORECASE,
+    )
+    html_text = re.sub(
+        r"<(?:script|link)\b[^>]*>",
+        _strip_tag_attrs,
+        html_text,
+        flags=re.IGNORECASE,
+    )
+    html_text = re.sub(
+        r"<(?:a|form)\b[^>]*>",
+        _strip_frame_targets,
+        html_text,
+        flags=re.IGNORECASE,
+    )
+
+    # 2. Anchor all relative CSS, image, and font URLs to the real website
+    safe_base_url = html.escape(final_url, quote=True)
+    base_tag = f'<base href="{safe_base_url}">'
+    if re.search(r"<head\b[^>]*>", html_text, flags=re.IGNORECASE):
+        html_text = re.sub(
+            r"<head\b[^>]*>",
+            lambda m: m.group(0) + base_tag,
+            html_text,
+            count=1,
+            flags=re.IGNORECASE,
         )
-        return fallback_metadata(url)
+    else:
+        html_text = f"<head>{base_tag}</head>{html_text}"
+
+    # 3. Safely serialize proxy configuration into JavaScript literals
+    js_proxy_base = json.dumps(proxy_base_url).replace("</", "<\\/")
+    js_tab_id = json.dumps(str(tab_id)).replace("</", "<\\/")
+    js_token = json.dumps(token).replace("</", "<\\/")
+
+    interceptor_script = f"""
+<script>
+(function () {{
+  const PROXY_BASE = {js_proxy_base};
+  const TAB_ID = {js_tab_id};
+  const TOKEN = {js_token};
+
+  function normalizeTarget(rawUrl) {{
+    try {{
+      const parsed = new URL(rawUrl, document.baseURI);
+      if (
+        (parsed.hostname === "www.google.com" ||
+          parsed.hostname === "google.com" ||
+          parsed.hostname.endsWith(".google.co.in")) &&
+        parsed.pathname === "/url"
+      ) {{
+        const realUrl = parsed.searchParams.get("q") || parsed.searchParams.get("url");
+        if (realUrl && /^https?:\\/\\//i.test(realUrl)) {{
+          return realUrl;
+        }}
+      }}
+      return parsed.href;
+    }} catch {{
+      return "";
+    }}
+  }}
+
+  function navigateThroughProxy(targetUrl) {{
+    if (!targetUrl || !/^https?:\\/\\//i.test(targetUrl)) return;
+
+    window.parent.postMessage(
+      {{ type: "BROWSER_TAB_NAVIGATE", tabId: TAB_ID, url: targetUrl }},
+      "*"
+    );
+
+    const proxyUrl =
+      PROXY_BASE +
+      "?url=" + encodeURIComponent(targetUrl) +
+      "&token=" + encodeURIComponent(TOKEN) +
+      "&tabId=" + encodeURIComponent(TAB_ID);
+
+    window.location.href = proxyUrl;
+  }}
+
+  document.addEventListener(
+    "click",
+    function (event) {{
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {{
+        return;
+      }}
+
+      const anchor =
+        event.target && event.target.closest
+          ? event.target.closest("a[href]")
+          : null;
+      if (!anchor) return;
+      if (
+        anchor.hasAttribute("download") ||
+        (anchor.target && anchor.target.toLowerCase() === "_blank")
+      ) {{
+        return;
+      }}
+
+      const rawHref = anchor.getAttribute("href");
+      if (
+        !rawHref ||
+        rawHref.startsWith("#") ||
+        /^(javascript|mailto|tel|data):/i.test(rawHref.trim())
+      ) {{
+        return;
+      }}
+
+      const resolved = normalizeTarget(rawHref);
+      if (!resolved) return;
+
+      event.preventDefault();
+      navigateThroughProxy(resolved);
+    }},
+    true
+  );
+
+  document.addEventListener(
+    "submit",
+    function (event) {{
+      if (event.defaultPrevented) return;
+      const form = event.target;
+      if (!form || form.tagName !== "FORM") return;
+
+      const method = (form.getAttribute("method") || "get").toLowerCase();
+      if (method !== "get") return;
+
+      const rawAction = form.getAttribute("action") || document.baseURI;
+      let actionUrl;
+      try {{
+        actionUrl = new URL(rawAction, document.baseURI);
+      }} catch {{
+        return;
+      }}
+
+      const formData = new FormData(form);
+      if (event.submitter && event.submitter.name) {{
+        formData.append(event.submitter.name, event.submitter.value || "");
+      }}
+
+      actionUrl.search = "";
+      formData.forEach(function (value, key) {{
+        if (typeof value === "string") {{
+          actionUrl.searchParams.append(key, value);
+        }}
+      }});
+
+      event.preventDefault();
+      navigateThroughProxy(actionUrl.toString());
+    }},
+    true
+  );
+}})();
+</script>
+"""
+
+    # 4. Inject the script right before </body>
+    if re.search(r"</body\s*>", html_text, flags=re.IGNORECASE):
+        html_text = re.sub(
+            r"</body\s*>",
+            lambda m: interceptor_script + m.group(0),
+            html_text,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    else:
+        html_text += interceptor_script
+
+    return html_text
 
 
-def _save_browser_tab_metadata(browser_tab, metadata):
-    browser_tab.title = metadata["title"]
-    browser_tab.description = metadata["description"]
-    browser_tab.preview_image = (
-        metadata["preview_image"]
-        if metadata["preview_image"] and len(metadata["preview_image"]) <= 2048
-        else None
-    )
-    browser_tab.favicon_url = (
-        metadata["favicon_url"]
-        if metadata["favicon_url"] and len(metadata["favicon_url"]) <= 2048
-        else None
-    )
-    if "url" in metadata:
-        browser_tab.url = metadata["url"]
-    browser_tab.save(
-        update_fields=[
-            "title",
-            "description",
-            "preview_image",
-            "favicon_url",
-            "url",
-        ]
-    )
 
 
 # Create your views here.
@@ -193,15 +429,14 @@ class BrowserTabsView(APIView):
     def post(self, request):
         serializer = BrowserTabsSerializer(
             data=request.data,
-            context={'request': request},
+            context={"request": request},
         )
         if serializer.is_valid():
             url = serializer.validated_data.get("url")
-            metadata = None
             if url:
                 try:
-                    metadata = _fetch_browser_tab_metadata(url)
-                except UnsafeLinkError as error:
+                    validate_public_url(url)
+                except ValueError as error:
                     return Response(
                         {"Success": "False", "errors": {"url": [str(error)]}},
                         status=status.HTTP_400_BAD_REQUEST,
@@ -210,17 +445,17 @@ class BrowserTabsView(APIView):
             browser_tab = serializer.save(created_by=request.user)
             browser_tab.default_width = browser_tab.width
             browser_tab.default_height = browser_tab.height
-            browser_tab.save(update_fields=['default_width', 'default_height'])
-            if metadata:
-                _save_browser_tab_metadata(browser_tab, metadata)
-                serializer = BrowserTabsSerializer(
-                    browser_tab,
-                    context={'request': request},
-                )
+            browser_tab.save(update_fields=["default_width", "default_height"])
+
+            serializer = BrowserTabsSerializer(
+                browser_tab,
+                context={"request": request},
+            )
             return Response(
                 {"Success": "True", "data": serializer.data},
                 status=status.HTTP_201_CREATED,
             )
+
         return Response(
             {"Success": "False", "errors": serializer.errors},
             status=status.HTTP_400_BAD_REQUEST,
@@ -237,44 +472,25 @@ class BrowserTabsView(APIView):
             browser_tab,
             data=request.data,
             partial=True,
-            context={'request': request},
+            context={"request": request},
         )
         if serializer.is_valid():
-            url_was_provided = "url" in serializer.validated_data
             url = serializer.validated_data.get("url")
-            metadata = None
-            if url_was_provided and url:
+            if "url" in serializer.validated_data and url:
                 try:
-                    metadata = _fetch_browser_tab_metadata(url)
-                except UnsafeLinkError as error:
+                    validate_public_url(url)
+                except ValueError as error:
                     return Response(
                         {"Success": "False", "errors": {"url": [str(error)]}},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
             serializer.save()
-            if url_was_provided:
-                if url:
-                    _save_browser_tab_metadata(browser_tab, metadata)
-                else:
-                    browser_tab.description = ""
-                    browser_tab.preview_image = None
-                    browser_tab.favicon_url = None
-                    browser_tab.save(
-                        update_fields=[
-                            "description",
-                            "preview_image",
-                            "favicon_url",
-                        ]
-                    )
-                serializer = BrowserTabsSerializer(
-                    browser_tab,
-                    context={'request': request},
-                )
             return Response(
                 {"Success": "True", "data": serializer.data},
                 status=status.HTTP_200_OK,
             )
+
         return Response(
             {"Success": "False", "errors": serializer.errors},
             status=status.HTTP_400_BAD_REQUEST,
@@ -289,4 +505,126 @@ class BrowserTabsView(APIView):
         )
         browser_tab.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
-               
+
+    
+
+MAX_PROXY_BYTES = 3 * 1024 * 1024  # 3 MB cap
+MAX_PROXY_REDIRECTS = 5
+PROXY_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+@method_decorator(xframe_options_exempt, name="dispatch")
+class BrowserTabProxyView(APIView):
+    authentication_classes = []
+    permission_classes = []
+
+    def get(self, request):
+        # 1. Authenticate using the ?token= query param
+        raw_token = request.GET.get("token", "").strip()
+        if not raw_token:
+            return HttpResponse("Missing authentication token.", status=401)
+        try:
+            AccessToken(raw_token)
+        except TokenError:
+            return HttpResponse("Invalid or expired token.", status=401)
+
+        # 2. Validate and normalize the requested URL
+        raw_url = request.GET.get("url", "").strip()
+        tab_id = request.GET.get("tabId", "preview").strip()
+        try:
+            current_url = prepare_target_url(validate_public_url(raw_url))
+        except ValueError as error:
+            return HttpResponse(str(error), status=400)
+
+        headers = {
+            "User-Agent": PROXY_USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
+
+        # 3. Fetch upstream and manually follow redirects so each hop is SSRF-checked
+        try:
+            upstream = None
+            for _ in range(MAX_PROXY_REDIRECTS + 1):
+                upstream = requests.get(
+                    current_url,
+                    headers=headers,
+                    timeout=8,
+                    allow_redirects=False,
+                    stream=True,
+                )
+
+                if upstream.status_code in {301, 302, 303, 307, 308}:
+                    location = upstream.headers.get("Location")
+                    upstream.close()
+                    if not location:
+                        return HttpResponse("Invalid redirect response.", status=502)
+                    next_url = urljoin(current_url, location)
+                    try:
+                        current_url = prepare_target_url(validate_public_url(next_url))
+                    except ValueError as error:
+                        return HttpResponse(str(error), status=400)
+                    continue
+
+                break
+            else:
+                return HttpResponse("Too many redirects.", status=502)
+
+            # 4. Read the response body in chunks up to MAX_PROXY_BYTES
+            chunks = []
+            total_bytes = 0
+            try:
+                for chunk in upstream.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    total_bytes += len(chunk)
+                    if total_bytes > MAX_PROXY_BYTES:
+                        return HttpResponse("Page exceeds maximum allowed size.", status=413)
+                    chunks.append(chunk)
+            finally:
+                upstream.close()
+
+            raw_body = b"".join(chunks)
+            content_type = upstream.headers.get("Content-Type", "text/html")
+
+            # 5. Rewrite HTML responses; pass non-HTML (images/PDFs) through untouched
+            if "text/html" in content_type.lower():
+                encoding = upstream.encoding or "utf-8"
+                try:
+                    html_text = raw_body.decode(encoding, errors="replace")
+                except LookupError:
+                    html_text = raw_body.decode("utf-8", errors="replace")
+
+                proxy_base_url = request.build_absolute_uri(request.path)
+                rewritten = html_rewriter(
+                    html_text=html_text,
+                    final_url=current_url,
+                    proxy_base_url=proxy_base_url,
+                    tab_id=tab_id,
+                    token=raw_token,
+                )
+                response = HttpResponse(
+                    rewritten,
+                    status=upstream.status_code,
+                    content_type="text/html; charset=utf-8",
+                )
+            else:
+                response = HttpResponse(
+                    raw_body,
+                    status=upstream.status_code,
+                    content_type=content_type,
+                )
+
+            # 6. Lock down outgoing headers without copying upstream X-Frame-Options/CSP
+            response["Referrer-Policy"] = "no-referrer"
+            response["Cache-Control"] = "no-store"
+            response["X-Content-Type-Options"] = "nosniff"
+            return response
+
+        except requests.Timeout:
+            return HttpResponse("The target website timed out.", status=504)
+        except requests.RequestException as error:
+            return HttpResponse(f"Could not reach website: {error}", status=502)

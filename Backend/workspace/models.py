@@ -49,9 +49,7 @@ class BrowserTabs(models.Model):
     galaxy = models.ForeignKey(Galaxy, on_delete=models.CASCADE, related_name='browsertabs', null=True, blank=True)
     title = models.CharField(max_length=500, blank=False)
     url = models.URLField(max_length=2048, blank=True, null=True)
-    description = models.TextField(blank=True)
-    preview_image = models.URLField(max_length=2048, blank=True, null=True)
-    favicon_url = models.URLField(max_length=2048, blank=True, null=True)
+    
     x_position = models.DecimalField(max_digits=8, decimal_places=2, blank=False)
     y_position = models.DecimalField(max_digits=8, decimal_places=2, blank=False)
     width = models.DecimalField(default=220, max_digits=8, decimal_places=2, blank=False)

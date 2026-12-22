@@ -346,9 +346,6 @@ function Boards() {
               ...node.data,
               label: updatedTab.title,
               url: updatedTab.url,
-              description: updatedTab.description,
-              previewImage: updatedTab.preview_image,
-              faviconUrl: updatedTab.favicon_url,
             },
           }
         : node

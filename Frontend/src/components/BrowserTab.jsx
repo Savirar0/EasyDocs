@@ -1,13 +1,15 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { NodeResizer } from "@xyflow/react";
 import {
   Ellipsis,
   ExternalLink,
   Globe2,
   LoaderCircle,
+  RotateCw,
   Search,
   X,
 } from "lucide-react";
+import { useAuth } from "@/context/auth";
 import {
   Dialog,
   DialogContent,
@@ -19,11 +21,26 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
+const PROXY_ORIGIN = "http://127.0.0.1:8000";
+const PROXY_BASE_URL = `${PROXY_ORIGIN}/api/workspace/board/browsertabs/proxy/`;
+
+function isSafeHttpUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function resolveSearchUrl(value) {
   const query = value.trim();
   if (!query) return "";
 
-  const looksLikeUrl = /^https?:\/\//i.test(query) || /^[^\s.]+\.[^\s]+$/.test(query);
+  const looksLikeUrl =
+    /^https?:\/\//i.test(query) || /^[^\s.]+\.[^\s]+$/.test(query);
+
   if (looksLikeUrl) {
     const candidate = /^https?:\/\//i.test(query) ? query : `https://${query}`;
     try {
@@ -32,36 +49,96 @@ function resolveSearchUrl(value) {
         return parsed.toString();
       }
     } catch {
-      return `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
+      return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
     }
   }
 
-  return `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
+  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
 }
 
-function BrowserTab({ id, data, selected }) {
+function BrowserTab({ id, data, selected, dragging }) {
+  const { token } = useAuth();
   const title = data?.label || "New Browser Tab";
   const url = data?.url || "";
+
   const [searchValue, setSearchValue] = useState(url);
+  const [activeUrl, setActiveUrl] = useState(url);
+  const [iframeUrl, setIframeUrl] = useState(url);
+  const [reloadKey, setReloadKey] = useState(0);
+
   const [menuOpen, setMenuOpen] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+
+  const [isResizing, setIsResizing] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
+  const [isFrameLoading, setIsFrameLoading] = useState(Boolean(url && token));
   const [navigationError, setNavigationError] = useState("");
-  const [imageFailed, setImageFailed] = useState(false);
-  const [faviconFailed, setFaviconFailed] = useState(false);
-  const [frameFailed, setFrameFailed] = useState(false);
+
+  const iframeRef = useRef(null);
+  const latestUrlRef = useRef(url);
+  const latestOnNavigateRef = useRef(data?.onNavigate);
+  const internalNavUrlsRef = useRef(new Set());
+
   const isDefaultSize =
-    Number(data?.width) === Number(data?.defaultWidth)
-    && Number(data?.height) === Number(data?.defaultHeight);
+    Number(data?.width) === Number(data?.defaultWidth) &&
+    Number(data?.height) === Number(data?.defaultHeight);
+
+  const proxySrc =
+    iframeUrl && token
+      ? `${PROXY_BASE_URL}?url=${encodeURIComponent(iframeUrl)}&token=${encodeURIComponent(token)}&tabId=${encodeURIComponent(id)}`
+      : "";
+
+  useEffect(() => {
+    latestUrlRef.current = url;
+    latestOnNavigateRef.current = data?.onNavigate;
+  }, [url, data?.onNavigate]);
 
   useEffect(() => {
     setSearchValue(url);
-    setImageFailed(false);
-    setFaviconFailed(false);
-    setFrameFailed(false);
+    setActiveUrl(url);
     setNavigationError("");
-  }, [url, data?.previewImage, data?.faviconUrl]);
+
+    if (internalNavUrlsRef.current.has(url)) {
+      internalNavUrlsRef.current.delete(url);
+      return;
+    }
+
+    setIframeUrl(url);
+    setIsFrameLoading(Boolean(url && token));
+  }, [url, token]);
+
+  useEffect(() => {
+    const handleMessage = (event) => {
+      if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) {
+        return;
+      }
+      if (event.origin !== "null" && event.origin !== PROXY_ORIGIN) return;
+      if (event.data?.type !== "BROWSER_TAB_NAVIGATE") return;
+      if (String(event.data?.tabId) !== String(id)) return;
+
+      const nextUrl = event.data?.url;
+      if (!isSafeHttpUrl(nextUrl)) return;
+
+      setSearchValue(nextUrl);
+      setActiveUrl(nextUrl);
+      setNavigationError("");
+      setIsFrameLoading(Boolean(token));
+
+      if (!latestOnNavigateRef.current) return;
+      if (nextUrl !== latestUrlRef.current) {
+        internalNavUrlsRef.current.add(nextUrl);
+      }
+
+      Promise.resolve(latestOnNavigateRef.current(id, nextUrl)).catch((error) => {
+        internalNavUrlsRef.current.delete(nextUrl);
+        setNavigationError(error.message || "Could not save this URL.");
+      });
+    };
+
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [id, token]);
 
   const navigate = async (event) => {
     event.preventDefault();
@@ -72,11 +149,28 @@ function BrowserTab({ id, data, selected }) {
     setNavigationError("");
     try {
       await data.onNavigate(id, nextUrl);
+      internalNavUrlsRef.current.delete(nextUrl);
+      setSearchValue(nextUrl);
+      setActiveUrl(nextUrl);
+      if (token) setIsFrameLoading(true);
+
+      if (nextUrl === iframeUrl) {
+        setReloadKey((key) => key + 1);
+      } else {
+        setIframeUrl(nextUrl);
+      }
     } catch (error) {
-      setNavigationError(error.message || "Could not load this preview.");
+      setNavigationError(error.message || "Could not load this website.");
     } finally {
       setIsNavigating(false);
     }
+  };
+
+  const refreshFrame = () => {
+    if (!iframeUrl || !token) return;
+    setNavigationError("");
+    setIsFrameLoading(true);
+    setReloadKey((key) => key + 1);
   };
 
   const deleteTab = async () => {
@@ -90,22 +184,20 @@ function BrowserTab({ id, data, selected }) {
 
   return (
     <>
-      <div
-        className={`relative h-full w-full ${
-          selected
-            ? "z-10"
-            : ""
-        }`}
-      >
+      <div className={`relative h-full w-full ${selected ? "z-10" : ""}`}>
         <NodeResizer
           minWidth={300}
           minHeight={240}
-          maxWidth={data?.galaxyWidth
-            ? Math.max(300, Number(data.galaxyWidth) - 20)
-            : 5000}
-          maxHeight={data?.galaxyHeight
-            ? Math.max(240, Number(data.galaxyHeight) - 56)
-            : 3000}
+          maxWidth={
+            data?.galaxyWidth
+              ? Math.max(300, Number(data.galaxyWidth) - 20)
+              : 5000
+          }
+          maxHeight={
+            data?.galaxyHeight
+              ? Math.max(240, Number(data.galaxyHeight) - 56)
+              : 3000
+          }
           isVisible={selected}
           handleStyle={{
             width: 10,
@@ -114,238 +206,243 @@ function BrowserTab({ id, data, selected }) {
             backgroundColor: "#6366f1",
             zIndex: 50,
           }}
-          onResizeEnd={(event, params) => data?.onResizeEnd?.(id, params)}
+          onResizeStart={() => setIsResizing(true)}
+          onResizeEnd={(event, params) => {
+            setIsResizing(false);
+            data?.onResizeEnd?.(id, params);
+          }}
         />
 
-        <div className={`flex h-full w-full flex-col overflow-hidden rounded-xl border bg-white transition-colors ${
-          selected
-            ? "border-indigo-500 ring-2 ring-indigo-500/20"
-            : "border-slate-200 shadow-sm"
-        }`}>
+        <div
+          className={`flex h-full w-full flex-col overflow-hidden rounded-xl border bg-white transition-colors ${
+            selected
+              ? "border-indigo-500 ring-2 ring-indigo-500/20"
+              : "border-slate-200 shadow-sm"
+          }`}
+        >
           <header className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
-            <div className="min-w-0 flex-1 cursor-grab truncate text-sm font-semibold text-slate-700 active:cursor-grabbing" title={title}>
+            <div
+              className="min-w-0 flex-1 cursor-grab truncate text-sm font-semibold text-slate-700 active:cursor-grabbing"
+              title={title}
+            >
               {title}
             </div>
             <div className="nodrag nopan relative flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-              aria-label="Browser tab options"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((open) => !open)}
-            >
-              <Ellipsis className="size-4" aria-hidden="true" />
-            </button>
-            {menuOpen && (
-              <div
-                className="absolute right-8 top-0 z-30 min-w-32 rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
-                role="menu"
+              <button
+                type="button"
+                className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                aria-label="Browser tab options"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((open) => !open)}
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={isDefaultSize}
-                  className="w-full rounded-md px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-                  onClick={async () => {
-                    try {
-                      await data?.onDefaultResize?.(id, {
-                        width: data.width,
-                        height: data.height,
-                        defaultWidth: data.defaultWidth,
-                        defaultHeight: data.defaultHeight,
-                      });
-                      setMenuOpen(false);
-                      setNavigationError("");
-                    } catch (error) {
-                      setNavigationError(error.message || "Could not resize this tab.");
-                    }
-                  }}
+                <Ellipsis className="size-4" aria-hidden="true" />
+              </button>
+              {menuOpen && (
+                <div
+                  className="absolute right-8 top-0 z-30 min-w-32 rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
+                  role="menu"
                 >
-                  Default resize
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="w-full rounded-md px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-                  aria-expanded={moveMenuOpen}
-                  onClick={() => setMoveMenuOpen((open) => !open)}
-                >
-                  Move
-                </button>
-                {moveMenuOpen && (
-                  <div className="my-1 max-h-44 overflow-y-auto border-y border-slate-100 py-1" role="group" aria-label="Choose a destination">
-                    <button
-                      type="button"
-                      disabled={!data?.galaxyId}
-                      className="w-full rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-default disabled:text-slate-400"
-                      onClick={async () => {
-                        try {
-                          await data?.onMoveToBoard?.(id);
-                          setMoveMenuOpen(false);
-                          setMenuOpen(false);
-                          setNavigationError("");
-                        } catch (error) {
-                          setNavigationError(error.message || "Could not move this tab.");
-                        }
-                      }}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isDefaultSize}
+                    className="w-full rounded-md px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+                    onClick={async () => {
+                      try {
+                        await data?.onDefaultResize?.(id, {
+                          width: data.width,
+                          height: data.height,
+                          defaultWidth: data.defaultWidth,
+                          defaultHeight: data.defaultHeight,
+                        });
+                        setMenuOpen(false);
+                        setNavigationError("");
+                      } catch (error) {
+                        setNavigationError(
+                          error.message || "Could not resize this tab."
+                        );
+                      }
+                    }}
+                  >
+                    Default resize
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="w-full rounded-md px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                    aria-expanded={moveMenuOpen}
+                    onClick={() => setMoveMenuOpen((open) => !open)}
+                  >
+                    Move
+                  </button>
+                  {moveMenuOpen && (
+                    <div
+                      className="my-1 max-h-44 overflow-y-auto border-y border-slate-100 py-1"
+                      role="group"
+                      aria-label="Choose a destination"
                     >
-                      Board
-                    </button>
-                    {data?.galaxies?.map((galaxy) => (
                       <button
-                        key={galaxy.id}
                         type="button"
-                        disabled={String(data?.galaxyId) === String(galaxy.id)}
-                        className="w-full truncate rounded-md px-2.5 py-1.5 text-left text-xs text-slate-600 hover:bg-slate-100 disabled:cursor-default disabled:text-slate-400"
+                        disabled={!data?.galaxyId}
+                        className="w-full rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-default disabled:text-slate-400"
                         onClick={async () => {
                           try {
-                            await data?.onMoveToGalaxy?.(id, galaxy.id);
+                            await data?.onMoveToBoard?.(id);
                             setMoveMenuOpen(false);
                             setMenuOpen(false);
                             setNavigationError("");
                           } catch (error) {
-                            setNavigationError(error.message || "Could not move this tab.");
+                            setNavigationError(
+                              error.message || "Could not move this tab."
+                            );
                           }
                         }}
                       >
-                        {galaxy.name || "Untitled galaxy"}
+                        Board
                       </button>
-                    ))}
-                    {!data?.galaxies?.length && (
-                      <p className="px-2.5 py-2 text-xs text-slate-500">No galaxies on this board</p>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-            <button
-              type="button"
-              className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-rose-100 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
-              aria-label="Close and delete browser tab"
-              onClick={() => setDeleteOpen(true)}
-            >
-              <X className="size-4" aria-hidden="true" />
-            </button>
-          </div>
+                      {data?.galaxies?.map((galaxy) => (
+                        <button
+                          key={galaxy.id}
+                          type="button"
+                          disabled={String(data?.galaxyId) === String(galaxy.id)}
+                          className="w-full truncate rounded-md px-2.5 py-1.5 text-left text-xs text-slate-600 hover:bg-slate-100 disabled:cursor-default disabled:text-slate-400"
+                          onClick={async () => {
+                            try {
+                              await data?.onMoveToGalaxy?.(id, galaxy.id);
+                              setMoveMenuOpen(false);
+                              setMenuOpen(false);
+                              setNavigationError("");
+                            } catch (error) {
+                              setNavigationError(
+                                error.message || "Could not move this tab."
+                              );
+                            }
+                          }}
+                        >
+                          {galaxy.name || "Untitled galaxy"}
+                        </button>
+                      ))}
+                      {!data?.galaxies?.length && (
+                        <p className="px-2.5 py-2 text-xs text-slate-500">
+                          No galaxies on this board
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              <button
+                type="button"
+                className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-rose-100 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                aria-label="Close and delete browser tab"
+                onClick={() => setDeleteOpen(true)}
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
           </header>
 
           <form
-          className="nodrag nopan flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2"
-          onSubmit={navigate}
+            className="nodrag nopan flex shrink-0 items-center gap-1.5 border-b border-slate-200 px-3 py-2"
+            onSubmit={navigate}
           >
-          <div className="relative min-w-0 flex-1">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-400"
-              aria-hidden="true"
-            />
-            <Input
-              aria-label="Search DuckDuckGo or enter a website address"
-              className="h-8 rounded-full bg-slate-50 pl-8 text-xs"
-              value={searchValue}
-              onChange={(event) => setSearchValue(event.target.value)}
-              placeholder="Search DuckDuckGo or enter a URL"
-            />
-          </div>
-          <Button
-            type="submit"
-            size="icon-sm"
-            variant="secondary"
-            aria-label="Search or open address"
-            disabled={isNavigating || !searchValue.trim()}
-          >
-            {isNavigating
-              ? <LoaderCircle className="size-4 animate-spin" />
-              : <Search className="size-4" />}
-          </Button>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Reload website"
+              className="nodrag shrink-0"
+              disabled={!iframeUrl || !token}
+              onClick={refreshFrame}
+            >
+              <RotateCw
+                className={`size-3.5 ${isFrameLoading ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+            </Button>
+            <div className="relative min-w-0 flex-1">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <Input
+                aria-label="Search Google or enter a website address"
+                className="nodrag h-8 rounded-full bg-slate-50 pl-8 text-xs"
+                value={searchValue}
+                onChange={(event) => setSearchValue(event.target.value)}
+                placeholder="Search Google or enter a URL"
+              />
+            </div>
+            <Button
+              type="submit"
+              size="icon-sm"
+              variant="secondary"
+              aria-label="Search or open address"
+              className="nodrag shrink-0"
+              disabled={isNavigating || !searchValue.trim()}
+            >
+              {isNavigating ? (
+                <LoaderCircle className="size-4 animate-spin" />
+              ) : (
+                <Search className="size-4" />
+              )}
+            </Button>
+            {activeUrl && (
+              <a
+                href={activeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Open website in a new tab"
+                title="Open in new tab"
+                className="nodrag inline-flex size-7 shrink-0 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              >
+                <ExternalLink className="size-3.5" aria-hidden="true" />
+              </a>
+            )}
           </form>
 
-          <div className="nodrag nopan min-h-0 flex-1 overflow-auto bg-slate-50/70 p-3">
-          {navigationError && (
-            <p className="mb-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700" role="alert">
-              {navigationError}
-            </p>
-          )}
-          {url ? (
-            <div className="flex min-h-full flex-col gap-3">
-              {!frameFailed && (
-                <div className="min-h-48 flex-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-                  <iframe
-                    key={url}
-                    src={url}
-                    title={title}
-                    className="h-full min-h-48 w-full border-0 bg-white"
-                    sandbox="allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-                    referrerPolicy="no-referrer"
-                    onError={() => setFrameFailed(true)}
-                  />
-                </div>
-              )}
-              {frameFailed && (
-                <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
-                  The website could not be displayed inside this tab. Try opening it in a new tab.
+          <div className="nodrag nopan nowheel relative flex min-h-0 flex-1 flex-col bg-slate-50/70">
+            {navigationError && (
+              <p
+                className="shrink-0 border-b border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                role="alert"
+              >
+                {navigationError}
+              </p>
+            )}
+
+            {!iframeUrl ? (
+              <div className="m-3 flex h-full min-h-28 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-5 text-center">
+                <Globe2 className="mb-2 size-7 text-slate-400" aria-hidden="true" />
+                <p className="text-sm font-medium text-slate-700">
+                  Search or enter a website
                 </p>
-              )}
-              <article className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-              {data?.previewImage && !imageFailed && (
-                <img
-                  src={data.previewImage}
-                  alt=""
-                  className="max-h-48 w-full bg-slate-100 object-cover"
-                  loading="lazy"
-                  referrerPolicy="no-referrer"
-                  onError={() => setImageFailed(true)}
-                />
-              )}
-              <div className="flex items-start gap-3 p-3">
-                {data?.faviconUrl && !faviconFailed ? (
-                  <img
-                    src={data.faviconUrl}
-                    alt=""
-                    className="mt-0.5 size-5 shrink-0 rounded-sm"
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                    onError={() => setFaviconFailed(true)}
-                  />
-                ) : (
-                  <Globe2 className="mt-0.5 size-5 shrink-0 text-slate-400" aria-hidden="true" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <h2 className="wrap-break-word text-sm font-semibold text-slate-800">
-                    {data?.previewTitle || title}
-                  </h2>
-                  {data?.description && (
-                    <p className="mt-1 line-clamp-4 wrap-break-word text-xs leading-relaxed text-slate-600">
-                      {data.description}
-                    </p>
-                  )}
-                  <p className="mt-2 truncate text-[11px] text-slate-400" title={url}>
-                    {url}
-                  </p>
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="nodrag mt-3 inline-flex items-center gap-1.5 rounded-md bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                  >
-                    Open website
-                    <ExternalLink className="size-3.5" aria-hidden="true" />
-                  </a>
-                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Pages load live inside this tab through your Django proxy.
+                </p>
               </div>
-              </article>
-              <p className="px-1 text-[11px] text-slate-500">
-                If the page stays blank, this site likely blocks embedded viewing. Use “Open website” instead.
-              </p>
-            </div>
-          ) : (
-            <div className="flex h-full min-h-28 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-5 text-center">
-              <Globe2 className="mb-2 size-7 text-slate-400" aria-hidden="true" />
-              <p className="text-sm font-medium text-slate-700">Search or enter a website</p>
-              <p className="mt-1 text-xs text-slate-500">
-                A preview will appear here. Websites open in a new tab.
-              </p>
-            </div>
-          )}
+            ) : !token ? (
+              <div className="m-3 flex h-full min-h-28 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-5 text-center">
+                <p className="text-sm font-medium text-slate-700">
+                  Sign in to load this tab
+                </p>
+              </div>
+            ) : (
+              <div className="relative min-h-0 flex-1 bg-white">
+                <iframe
+                  ref={iframeRef}
+                  key={`${iframeUrl}-${reloadKey}`}
+                  src={proxySrc}
+                  title={title}
+                  sandbox="allow-scripts allow-forms allow-popups"
+                  referrerPolicy="no-referrer"
+                  onLoad={() => setIsFrameLoading(false)}
+                  className={`h-full w-full border-0 bg-white ${
+                    dragging || isResizing ? "pointer-events-none" : ""
+                  }`}
+                />
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -359,10 +456,16 @@ function BrowserTab({ id, data, selected }) {
             </DialogDescription>
           </DialogHeader>
           {navigationError && (
-            <p className="text-xs text-rose-600" role="alert">{navigationError}</p>
+            <p className="text-xs text-rose-600" role="alert">
+              {navigationError}
+            </p>
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setDeleteOpen(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteOpen(false)}
+            >
               Cancel
             </Button>
             <Button type="button" variant="destructive" onClick={deleteTab}>
