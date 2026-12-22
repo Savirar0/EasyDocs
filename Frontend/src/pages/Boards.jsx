@@ -40,7 +40,7 @@ import GalaxyComponent from "@/components/GalaxyComponent";
 import AssetComponent from "@/components/AssetComponent";
 import ContextMenu from "@/components/ContextMenu";
 import BrowserTab from "@/components/BrowserTab";
-import { browserTabsUrl } from "@/lib/browser-tabs";
+import { browserTabsUrl, browserTabTitleForUrl } from "@/lib/browser-tabs";
 
 const BOARD_WIDTH = 5000;
 const BOARD_HEIGHT = 3000;
@@ -323,13 +323,14 @@ function Boards() {
 
   const handleBrowserTabNavigate = async (browserTabId, nextUrl) => {
     if (!token) throw new Error("You must be signed in to open a website preview.");
+    const title = browserTabTitleForUrl(nextUrl);
 
     const response = await authFetch(
       browserTabsUrl(browserTabId),
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: nextUrl }),
+        body: JSON.stringify({ url: nextUrl, title }),
       }
     );
     const result = await response.json();

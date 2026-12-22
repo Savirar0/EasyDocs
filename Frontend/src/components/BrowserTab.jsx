@@ -20,7 +20,11 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { browserTabProxyUrl, LOCAL_BACKEND_ORIGIN } from "@/lib/browser-tabs";
+import {
+  browserTabProxyUrl,
+  browserTabTitleForUrl,
+  LOCAL_BACKEND_ORIGIN,
+} from "@/lib/browser-tabs";
 
 const PROXY_ORIGIN = LOCAL_BACKEND_ORIGIN;
 const PROXY_BASE_URL = browserTabProxyUrl();
@@ -50,17 +54,18 @@ function resolveSearchUrl(value) {
         return parsed.toString();
       }
     } catch {
-      return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+      return `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
     }
   }
 
-  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+  return `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
 }
 
 function BrowserTab({ id, data, selected, dragging }) {
   const { token } = useAuth();
   const title = data?.label || "New Browser Tab";
   const url = data?.url || "";
+  const hostnameTitle = browserTabTitleForUrl(url, title);
 
   const [searchValue, setSearchValue] = useState(url);
   const [activeUrl, setActiveUrl] = useState(url);
@@ -115,8 +120,9 @@ function BrowserTab({ id, data, selected, dragging }) {
         return;
       }
       if (event.origin !== "null" && event.origin !== PROXY_ORIGIN) return;
-      if (event.data?.type !== "BROWSER_TAB_NAVIGATE") return;
       if (String(event.data?.tabId) !== String(id)) return;
+
+      if (event.data?.type !== "BROWSER_TAB_NAVIGATE") return;
 
       const nextUrl = event.data?.url;
       if (!isSafeHttpUrl(nextUrl)) return;
@@ -224,9 +230,9 @@ function BrowserTab({ id, data, selected, dragging }) {
           <header className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
             <div
               className="min-w-0 flex-1 cursor-grab truncate text-sm font-semibold text-slate-700 active:cursor-grabbing"
-              title={title}
+              title={hostnameTitle}
             >
-              {title}
+              {hostnameTitle}
             </div>
             <div className="nodrag nopan relative flex shrink-0 items-center gap-1">
               <button
@@ -434,7 +440,7 @@ function BrowserTab({ id, data, selected, dragging }) {
                   ref={iframeRef}
                   key={`${iframeUrl}-${reloadKey}`}
                   src={proxySrc}
-                  title={title}
+                  title={hostnameTitle}
                   sandbox="allow-scripts allow-forms allow-popups"
                   referrerPolicy="no-referrer"
                   onLoad={() => setIsFrameLoading(false)}

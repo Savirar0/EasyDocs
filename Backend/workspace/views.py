@@ -5,7 +5,10 @@ from rest_framework import status
 from rest_framework.response import Response
 from django.contrib.auth.models import User
 from django.db.models import Count
-import requests
+from curl_cffi import requests
+from curl_cffi.requests.exceptions import RequestException, Timeout
+from ddgs import DDGS
+from ddgs.exceptions import DDGSException
 from django.http import HttpResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.clickjacking import xframe_options_exempt
@@ -73,22 +76,85 @@ def validate_public_url(raw_url):
     return cleaned_url
 
 
-Special_HOSTS = {
-    "google.com",
-    "www.google.com",
-    "google.co.in",
-    "www.google.co.in",
-}
-
-
 def prepare_target_url(clean_url):
     parts = urlsplit(clean_url)
-    if parts.hostname in Special_HOSTS and parts.path in {"", "/", "/search"}:
-        params = parse_qs(parts.query, keep_blank_values=True)
-        params["gbv"] = ["1"]
-        new_query = urlencode(params, doseq=True)
-        return urlunsplit((parts.scheme, parts.netloc, parts.path, new_query, ""))
+    hostname = (parts.hostname or "").lower()
+
+    if hostname in {"reddit.com", "www.reddit.com"}:
+        return urlunsplit((
+            parts.scheme,
+            "old.reddit.com",
+            parts.path,
+            parts.query,
+            "",
+        ))
+
     return clean_url
+
+
+def extract_search_query(raw_url):
+    try:
+        parts = urlsplit(raw_url)
+    except ValueError:
+        return None
+    hostname = (parts.hostname or "").lower()
+    params = parse_qs(parts.query, keep_blank_values=True)
+
+    is_google = bool(re.fullmatch(
+        r"(?:www\.)?google\.[a-z]{2,}(?:\.[a-z]{2,})?",
+        hostname,
+    ))
+    is_search_engine = (
+        is_google
+        or hostname in {
+            "duckduckgo.com",
+            "www.duckduckgo.com",
+            "html.duckduckgo.com",
+            "lite.duckduckgo.com",
+            "mojeek.com",
+            "www.mojeek.com",
+        }
+    )
+    is_search_path = parts.path in {"", "/", "/search", "/html", "/html/", "/lite", "/lite/"}
+
+    if not is_search_engine or (not is_search_path and "q" not in params):
+        return None
+
+    return (params.get("q") or [""])[0].strip()
+
+
+def render_local_search_html(query):
+    results = []
+    error_message = ""
+    if query:
+        try:
+            results = list(DDGS().text(query, max_results=12))
+        except DDGSException:
+            error_message = "Search is temporarily unavailable. Please try again shortly."
+        except Exception:
+            error_message = "Search is temporarily unavailable. Please try again shortly."
+
+    escaped_query = html.escape(query, quote=True)
+    if error_message:
+        cards = f'<p class="notice">{html.escape(error_message)}</p>'
+    elif query and not results:
+        cards = '<p class="notice">No results found.</p>'
+    else:
+        cards = "".join(
+            "<article class=\"result\">"
+            f"<a class=\"url\" href=\"{html.escape(str(result.get('href', '')), quote=True)}\">{html.escape(str(result.get('href', '')))}</a>"
+            f"<h2><a href=\"{html.escape(str(result.get('href', '')), quote=True)}\">{html.escape(str(result.get('title', 'Untitled result')))}</a></h2>"
+            f"<p>{html.escape(str(result.get('body', '')))}</p>"
+            "</article>"
+            for result in results
+            if result.get("href")
+        )
+
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search</title><style>
+body{{margin:0;background:#f8fafc;color:#1e293b;font:15px/1.5 system-ui,sans-serif}}main{{max-width:760px;margin:auto;padding:20px}}form{{display:flex;gap:8px}}input{{flex:1;min-width:0;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px}}button{{padding:10px 16px;border:0;border-radius:8px;background:#2563eb;color:#fff}}.result{{padding:16px 0;border-bottom:1px solid #e2e8f0}}h2{{margin:3px 0;font-size:18px}}a{{color:#1d4ed8}}.url{{color:#15803d;font-size:13px;word-break:break-all}}p{{margin:5px 0}}.notice{{padding:16px 0;color:#475569}}</style></head>
+<body><main><form method="get" action="https://duckduckgo.com/"><input name="q" value="{escaped_query}" placeholder="Search the web" autofocus><button type="submit">Search</button></form>{cards}</main></body></html>"""
 
 
 
@@ -118,6 +184,12 @@ def html_rewriter(html_text, final_url, proxy_base_url, tab_id, token):
     html_text = re.sub(r"<base\b[^>]*>", "", html_text, flags=re.IGNORECASE)
     html_text = re.sub(
         r"""<meta\b[^>]*http-equiv\s*=\s*["']?(?:content-security-policy(?:-report-only)?|x-frame-options)["']?[^>]*>""",
+        "",
+        html_text,
+        flags=re.IGNORECASE,
+    )
+    html_text = re.sub(
+        r"""<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>""",
         "",
         html_text,
         flags=re.IGNORECASE,
@@ -154,7 +226,7 @@ def html_rewriter(html_text, final_url, proxy_base_url, tab_id, token):
     js_tab_id = json.dumps(str(tab_id)).replace("</", "<\\/")
     js_token = json.dumps(token).replace("</", "<\\/")
 
-    interceptor_script = f"""
+    interceptor_script = rf"""
 <script>
 (function () {{
   const PROXY_BASE = {js_proxy_base};
@@ -175,6 +247,18 @@ def html_rewriter(html_text, final_url, proxy_base_url, tab_id, token):
           return realUrl;
         }}
       }}
+
+      if (
+        (parsed.hostname === "duckduckgo.com" ||
+          parsed.hostname.endsWith(".duckduckgo.com")) &&
+        parsed.pathname === "/l/"
+      ) {{
+        const destination = parsed.searchParams.get("uddg");
+        if (destination && /^https?:\/\//i.test(destination)) {{
+          return destination;
+        }}
+      }}
+
       return parsed.href;
     }} catch {{
       return "";
@@ -198,6 +282,32 @@ def html_rewriter(html_text, final_url, proxy_base_url, tab_id, token):
     window.location.href = proxyUrl;
   }}
 
+  try {{
+    const locationPrototype = Location.prototype;
+    const originalAssign = locationPrototype.assign;
+    const originalReplace = locationPrototype.replace;
+
+    locationPrototype.assign = function (url) {{
+      const targetUrl = normalizeTarget(url);
+      if (targetUrl) {{
+        navigateThroughProxy(targetUrl);
+        return;
+      }}
+      return originalAssign.call(this, url);
+    }};
+
+    locationPrototype.replace = function (url) {{
+      const targetUrl = normalizeTarget(url);
+      if (targetUrl) {{
+        navigateThroughProxy(targetUrl);
+        return;
+      }}
+      return originalReplace.call(this, url);
+    }};
+  }} catch {{
+    // Some browsers expose Location methods as non-configurable.
+  }}
+
   document.addEventListener(
     "click",
     function (event) {{
@@ -212,15 +322,15 @@ def html_rewriter(html_text, final_url, proxy_base_url, tab_id, token):
         return;
       }}
 
+      const path =
+        typeof event.composedPath === "function" ? event.composedPath() : [];
       const anchor =
-        event.target && event.target.closest
+        path.find((el) => el && el.tagName === "A" && el.hasAttribute("href")) ||
+        (event.target && event.target.closest
           ? event.target.closest("a[href]")
-          : null;
+          : null);
       if (!anchor) return;
-      if (
-        anchor.hasAttribute("download") ||
-        (anchor.target && anchor.target.toLowerCase() === "_blank")
-      ) {{
+      if (anchor.hasAttribute("download")) {{
         return;
       }}
 
@@ -250,7 +360,6 @@ def html_rewriter(html_text, final_url, proxy_base_url, tab_id, token):
       if (!form || form.tagName !== "FORM") return;
 
       const method = (form.getAttribute("method") || "get").toLowerCase();
-      if (method !== "get") return;
 
       const rawAction = form.getAttribute("action") || document.baseURI;
       let actionUrl;
@@ -259,6 +368,8 @@ def html_rewriter(html_text, final_url, proxy_base_url, tab_id, token):
       }} catch {{
         return;
       }}
+
+      if (method !== "get") return;
 
       const formData = new FormData(form);
       if (event.submitter && event.submitter.name) {{
@@ -516,6 +627,27 @@ PROXY_USER_AGENT = (
 )
 
 
+def proxy_blocked_response():
+    response = HttpResponse(
+        """
+        <!doctype html>
+        <html><head><title>Website temporarily unavailable</title></head>
+        <body style="margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,sans-serif;background:#f8fafc;color:#334155;">
+          <main style="max-width:34rem;padding:2rem;text-align:center;">
+            <h1 style="margin:0 0 .75rem;font-size:1.25rem;">Website temporarily unavailable</h1>
+            <p style="margin:0;line-height:1.5;">This website blocked or rate-limited the preview. Try again shortly or open it in a new tab.</p>
+          </main>
+        </body></html>
+        """,
+        status=200,
+        content_type="text/html; charset=utf-8",
+    )
+    response["Referrer-Policy"] = "no-referrer"
+    response["Cache-Control"] = "no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @method_decorator(xframe_options_exempt, name="dispatch")
 class BrowserTabProxyView(APIView):
     authentication_classes = []
@@ -531,9 +663,29 @@ class BrowserTabProxyView(APIView):
         except TokenError:
             return HttpResponse("Invalid or expired token.", status=401)
 
-        # 2. Validate and normalize the requested URL
         raw_url = request.GET.get("url", "").strip()
         tab_id = request.GET.get("tabId", "preview").strip()
+        search_query = extract_search_query(raw_url)
+        if search_query is not None:
+            proxy_base_url = request.build_absolute_uri(request.path)
+            final_url = f"https://duckduckgo.com/?{urlencode({'q': search_query})}"
+            response = HttpResponse(
+                html_rewriter(
+                    html_text=render_local_search_html(search_query),
+                    final_url=final_url,
+                    proxy_base_url=proxy_base_url,
+                    tab_id=tab_id,
+                    token=raw_token,
+                ),
+                status=200,
+                content_type="text/html; charset=utf-8",
+            )
+            response["Referrer-Policy"] = "no-referrer"
+            response["Cache-Control"] = "no-store"
+            response["X-Content-Type-Options"] = "nosniff"
+            return response
+
+        # 2. Validate and normalize the requested URL
         try:
             current_url = prepare_target_url(validate_public_url(raw_url))
         except ValueError as error:
@@ -555,6 +707,7 @@ class BrowserTabProxyView(APIView):
                     timeout=8,
                     allow_redirects=False,
                     stream=True,
+                    impersonate="chrome",
                 )
 
                 if upstream.status_code in {301, 302, 303, 307, 308}:
@@ -572,6 +725,10 @@ class BrowserTabProxyView(APIView):
                 break
             else:
                 return HttpResponse("Too many redirects.", status=502)
+
+            if upstream.status_code in {403, 429, 503}:
+                upstream.close()
+                return proxy_blocked_response()
 
             # 4. Read the response body in chunks up to MAX_PROXY_BYTES
             chunks = []
@@ -624,7 +781,7 @@ class BrowserTabProxyView(APIView):
             response["X-Content-Type-Options"] = "nosniff"
             return response
 
-        except requests.Timeout:
+        except Timeout:
             return HttpResponse("The target website timed out.", status=504)
-        except requests.RequestException as error:
+        except RequestException as error:
             return HttpResponse(f"Could not reach website: {error}", status=502)
