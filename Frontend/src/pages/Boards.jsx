@@ -40,6 +40,7 @@ import GalaxyComponent from "@/components/GalaxyComponent";
 import AssetComponent from "@/components/AssetComponent";
 import ContextMenu from "@/components/ContextMenu";
 import BrowserTab from "@/components/BrowserTab";
+import { browserTabsUrl } from "@/lib/browser-tabs";
 
 const BOARD_WIDTH = 5000;
 const BOARD_HEIGHT = 3000;
@@ -204,7 +205,7 @@ function Boards() {
 
     try {
       const response = await authFetch(
-        `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
+        browserTabsUrl(browserTabId),
         {
           method: "PATCH",
           headers: {
@@ -253,7 +254,7 @@ function Boards() {
     };
     if (dimensions.width!=dimensions.def_width || dimensions.height!=dimensions.def_height){
       const response = await authFetch(
-        `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
+        browserTabsUrl(browserTabId),
         {
           method: "PATCH",
           headers: {
@@ -296,7 +297,7 @@ function Boards() {
     if (!token) throw new Error("You must be signed in to delete this tab.");
 
     const response = await authFetch(
-      `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
+      browserTabsUrl(browserTabId),
       { method: "DELETE" }
     );
     if (!response.ok) {
@@ -324,7 +325,7 @@ function Boards() {
     if (!token) throw new Error("You must be signed in to open a website preview.");
 
     const response = await authFetch(
-      `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
+      browserTabsUrl(browserTabId),
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -360,7 +361,7 @@ function Boards() {
     );
 
     const response = await authFetch(
-      `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
+      browserTabsUrl(browserTabId),
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -429,7 +430,7 @@ function Boards() {
     }
 
     const response = await authFetch(
-      `http://127.0.0.1:8000/api/workspace/board/browsertabs/${browserTabId}/`,
+      browserTabsUrl(browserTabId),
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -582,9 +583,6 @@ function Boards() {
           data: {
             label: browsertab.title,
             url: browsertab.url,
-            description: browsertab.description,
-            previewImage: browsertab.preview_image,
-            faviconUrl: browsertab.favicon_url,
             nodeCategory: "browserTab",
             onResizeEnd: handleBrowserTabResize,
             onNavigate: handleBrowserTabNavigate,
@@ -634,9 +632,6 @@ function Boards() {
         data: {
           label: browserTab.title,
           url: browserTab.url,
-          description: browserTab.description,
-          previewImage: browserTab.preview_image,
-          faviconUrl: browserTab.favicon_url,
           nodeCategory: "browserTab",
           onResizeEnd: handleBrowserTabResize,
           onNavigate: handleBrowserTabNavigate,
@@ -827,7 +822,7 @@ function Boards() {
 
     const category = node.data?.nodeCategory;
     const url = category === "browserTab"
-      ? `http://127.0.0.1:8000/api/workspace/board/browsertabs/${node.id}/`
+      ? browserTabsUrl(node.id)
       : category === "asset"
         ? `http://127.0.0.1:8000/api/workspace/board/galaxy/asset/${node.id}/`
         : `http://127.0.0.1:8000/api/workspace/board/galaxy/${node.id}/`;
@@ -978,7 +973,7 @@ function Boards() {
       if (requestedUrl) requestBody.url = requestedUrl;
 
       const response = await authFetch(
-        "http://127.0.0.1:8000/api/workspace/board/browsertabs/",
+        browserTabsUrl(),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },

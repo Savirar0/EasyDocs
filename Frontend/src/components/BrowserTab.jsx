@@ -20,9 +20,10 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { browserTabProxyUrl, LOCAL_BACKEND_ORIGIN } from "@/lib/browser-tabs";
 
-const PROXY_ORIGIN = "http://127.0.0.1:8000";
-const PROXY_BASE_URL = `${PROXY_ORIGIN}/api/workspace/board/browsertabs/proxy/`;
+const PROXY_ORIGIN = LOCAL_BACKEND_ORIGIN;
+const PROXY_BASE_URL = browserTabProxyUrl();
 
 function isSafeHttpUrl(value) {
   if (typeof value !== "string" || !value.trim()) return false;

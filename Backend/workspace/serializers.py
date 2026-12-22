@@ -11,13 +11,11 @@ class BrowserTabsSerializer(serializers.ModelSerializer):
     class Meta:
         model = BrowserTabs
         fields = [
-            'id', 'board', 'galaxy', 'title', 'url', 'description',
-            'preview_image', 'favicon_url', 'x_position', 'y_position',
+            'id', 'board', 'galaxy', 'title', 'url', 'x_position', 'y_position',
             'width', 'height', 'default_width', 'default_height', 'created_by'
         ]
         read_only_fields = [
-            'created_by', 'description', 'preview_image', 'favicon_url',
-            'default_width', 'default_height',
+            'created_by', 'default_width', 'default_height',
         ]
 
     def validate(self, attrs):
