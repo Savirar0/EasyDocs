@@ -28,6 +28,7 @@ import {
 
 const PROXY_ORIGIN = LOCAL_BACKEND_ORIGIN;
 const PROXY_BASE_URL = browserTabProxyUrl();
+const IDLE_UNLOAD_DELAY = 3 * 60 * 1000;
 
 function isSafeHttpUrl(value) {
   if (typeof value !== "string" || !value.trim()) return false;
@@ -71,6 +72,7 @@ function BrowserTab({ id, data, selected, dragging }) {
   const [activeUrl, setActiveUrl] = useState(url);
   const [iframeUrl, setIframeUrl] = useState(url);
   const [reloadKey, setReloadKey] = useState(0);
+  const [isTabLoaded, setIsTabLoaded] = useState(false);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
@@ -78,10 +80,12 @@ function BrowserTab({ id, data, selected, dragging }) {
 
   const [isResizing, setIsResizing] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
-  const [isFrameLoading, setIsFrameLoading] = useState(Boolean(url && token));
+  const [isFrameLoading, setIsFrameLoading] = useState(false);
   const [navigationError, setNavigationError] = useState("");
 
   const iframeRef = useRef(null);
+  const idleTimeoutRef = useRef(null);
+  const isTabLoadedRef = useRef(false);
   const latestUrlRef = useRef(url);
   const latestOnNavigateRef = useRef(data?.onNavigate);
   const internalNavUrlsRef = useRef(new Set());
@@ -111,8 +115,26 @@ function BrowserTab({ id, data, selected, dragging }) {
     }
 
     setIframeUrl(url);
-    setIsFrameLoading(Boolean(url && token));
+    setIsFrameLoading(isTabLoadedRef.current && Boolean(url && token));
   }, [url, token]);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(idleTimeoutRef.current);
+    },
+    []
+  );
+
+  const resetIdleTimer = () => {
+    if (!isTabLoadedRef.current) return;
+
+    window.clearTimeout(idleTimeoutRef.current);
+    idleTimeoutRef.current = window.setTimeout(() => {
+      isTabLoadedRef.current = false;
+      setIsTabLoaded(false);
+      setIsFrameLoading(false);
+    }, IDLE_UNLOAD_DELAY);
+  };
 
   useEffect(() => {
     const handleMessage = (event) => {
@@ -122,8 +144,14 @@ function BrowserTab({ id, data, selected, dragging }) {
       if (event.origin !== "null" && event.origin !== PROXY_ORIGIN) return;
       if (String(event.data?.tabId) !== String(id)) return;
 
+      if (event.data?.type === "BROWSER_TAB_ACTIVITY") {
+        resetIdleTimer();
+        return;
+      }
+
       if (event.data?.type !== "BROWSER_TAB_NAVIGATE") return;
 
+      resetIdleTimer();
       const nextUrl = event.data?.url;
       if (!isSafeHttpUrl(nextUrl)) return;
 
@@ -159,7 +187,12 @@ function BrowserTab({ id, data, selected, dragging }) {
       internalNavUrlsRef.current.delete(nextUrl);
       setSearchValue(nextUrl);
       setActiveUrl(nextUrl);
-      if (token) setIsFrameLoading(true);
+      if (token) {
+        isTabLoadedRef.current = true;
+        setIsTabLoaded(true);
+        setIsFrameLoading(true);
+        resetIdleTimer();
+      }
 
       if (nextUrl === iframeUrl) {
         setReloadKey((key) => key + 1);
@@ -177,7 +210,13 @@ function BrowserTab({ id, data, selected, dragging }) {
     if (!iframeUrl || !token) return;
     setNavigationError("");
     setIsFrameLoading(true);
-    setReloadKey((key) => key + 1);
+    if (isTabLoadedRef.current) {
+      setReloadKey((key) => key + 1);
+    } else {
+      isTabLoadedRef.current = true;
+      setIsTabLoaded(true);
+    }
+    resetIdleTimer();
   };
 
   const deleteTab = async () => {
@@ -191,7 +230,13 @@ function BrowserTab({ id, data, selected, dragging }) {
 
   return (
     <>
-      <div className={`relative h-full w-full ${selected ? "z-10" : ""}`}>
+      <div
+        className={`relative h-full w-full ${selected ? "z-10" : ""}`}
+        onPointerDown={resetIdleTimer}
+        onKeyDown={resetIdleTimer}
+        onInput={resetIdleTimer}
+        onWheel={resetIdleTimer}
+      >
         <NodeResizer
           minWidth={300}
           minHeight={240}
@@ -235,6 +280,19 @@ function BrowserTab({ id, data, selected, dragging }) {
               {hostnameTitle}
             </div>
             <div className="nodrag nopan relative flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                className="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label={isTabLoaded ? "Reload website" : "Load website"}
+                title={isTabLoaded ? "Reload website" : "Load website"}
+                disabled={!iframeUrl || !token}
+                onClick={refreshFrame}
+              >
+                <RotateCw
+                  className={`size-4 ${isFrameLoading ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+              </button>
               <button
                 type="button"
                 className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
@@ -353,20 +411,6 @@ function BrowserTab({ id, data, selected, dragging }) {
             className="nodrag nopan flex shrink-0 items-center gap-1.5 border-b border-slate-200 px-3 py-2"
             onSubmit={navigate}
           >
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Reload website"
-              className="nodrag shrink-0"
-              disabled={!iframeUrl || !token}
-              onClick={refreshFrame}
-            >
-              <RotateCw
-                className={`size-3.5 ${isFrameLoading ? "animate-spin" : ""}`}
-                aria-hidden="true"
-              />
-            </Button>
             <div className="relative min-w-0 flex-1">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-400"
@@ -432,6 +476,16 @@ function BrowserTab({ id, data, selected, dragging }) {
               <div className="m-3 flex h-full min-h-28 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-5 text-center">
                 <p className="text-sm font-medium text-slate-700">
                   Sign in to load this tab
+                </p>
+              </div>
+            ) : !isTabLoaded ? (
+              <div className="m-3 flex h-full min-h-28 flex-col items-center justify-center rounded-lg border border-slate-200 bg-slate-100 px-5 text-center text-slate-500">
+                <Globe2 className="mb-2 size-7 text-slate-400" aria-hidden="true" />
+                <p className="text-sm font-medium text-slate-600">
+                  Tab unloaded to save memory
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Select the reload button above to load this website.
                 </p>
               </div>
             ) : (

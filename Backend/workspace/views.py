@@ -232,6 +232,27 @@ def html_rewriter(html_text, final_url, proxy_base_url, tab_id, token):
   const PROXY_BASE = {js_proxy_base};
   const TAB_ID = {js_tab_id};
   const TOKEN = {js_token};
+  let lastActivityReport = 0;
+
+  function reportActivity(event) {{
+    if (!event.isTrusted) return;
+    const now = Date.now();
+    if (now - lastActivityReport < 1000) return;
+    lastActivityReport = now;
+    window.parent.postMessage(
+      {{ type: "BROWSER_TAB_ACTIVITY", tabId: TAB_ID }},
+      "*"
+    );
+  }}
+
+  ["pointerdown", "keydown", "input", "wheel", "scroll", "touchstart"].forEach(
+    function (eventName) {{
+      document.addEventListener(eventName, reportActivity, {{
+        capture: true,
+        passive: true,
+      }});
+    }}
+  );
 
   function normalizeTarget(rawUrl) {{
     try {{
