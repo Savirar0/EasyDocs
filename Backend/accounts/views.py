@@ -1,16 +1,17 @@
-from django.shortcuts import render
-from rest_framework_simplejwt.views import TokenObtainPairView
-from .serializers import MyTokenObtainPairSerializer
+from django.contrib.auth.models import User
+from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.contrib.auth.models import User
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny
-from rest_framework.response import Response
+from django.shortcuts import get_object_or_404
 from rest_framework import status
-from .models import Company, UserProfile
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.permissions import IsAuthenticated
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+from .models import Team, TeamJoinRequest, UserProfile
+from .serializers import MyTokenObtainPairSerializer
 from workspace.models import Board, Galaxy
 
 
@@ -18,186 +19,211 @@ class MyTokenObtainPairView(TokenObtainPairView):
     serializer_class = MyTokenObtainPairSerializer
 
 
-
-@api_view(['POST'])
-@permission_classes([AllowAny]) 
-def register_company(request):
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def register(request):
     data = request.data
-    company_name = data.get('company_name')
-    domain = data.get('domain')
-    mail = data.get('mail')
-    phone_number = data.get('phone_number')
-    location = data.get('location')
-    
-    username = data.get('username')
-    password = data.get('password')
+    name = str(data.get("name", "")).strip()
+    mail = str(data.get("email", "")).strip().lower()
+    username = str(data.get("username", "")).strip()
+    password = data.get("password", "")
 
-    required_fields = {
-        "Company name": company_name,
-        "Email": mail,
-        "Phone number": phone_number,
-        "Location": location,
-        "Username": username,
-        "Password": password,
-    }
-    missing_fields = [name for name, value in required_fields.items() if not value]
-    if missing_fields:
+    if not all([name, mail, username, password]):
         return Response(
-            {"error": f"{', '.join(missing_fields)} are required fields."},
-            status=status.HTTP_400_BAD_REQUEST
+            {"error": "Name, email, username, and password are required."},
+            status=status.HTTP_400_BAD_REQUEST,
         )
-
     if User.objects.filter(username=username).exists():
         return Response({"error": "Username is already taken."}, status=status.HTTP_400_BAD_REQUEST)
-    
-    if UserProfile.objects.filter(mail=mail).exists() or Company.objects.filter(mail=mail).exists():
-        return Response({"error": "An account or company with this email already exists."}, status=status.HTTP_400_BAD_REQUEST)
-
-    if domain and Company.objects.filter(domain=domain).exists():
-        return Response({"error": "A company with this domain already exists."}, status=status.HTTP_400_BAD_REQUEST)
-
-    if Company.objects.filter(phone_number=phone_number).exists():
-        return Response({"error": "A company with this phone number already exists."}, status=status.HTTP_400_BAD_REQUEST)
+    if UserProfile.objects.filter(mail=mail).exists():
+        return Response({"error": "An account with this email already exists."}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
         with transaction.atomic():
-            new_company = Company.objects.create(
-                name=company_name,
-                username=username,
-                domain=domain,
+            user = User(username=username, email=mail)
+            user.set_password(password)
+            user.full_clean()
+            validate_password(password, user)
+            user.save()
+            profile = UserProfile(
+                user=user,
+                name=name,
                 mail=mail,
-                phone_number=phone_number,
-                location=location
+                role=UserProfile.Role.MEMBER,
             )
-            new_user = User.objects.create_user(
-                username=username,
-                password=password  
-            )
-
-            UserProfile.objects.create(
-                user=new_user,
-                company=new_company,
-                mail=mail, 
-                empId=None,
-                role=UserProfile.role_choices.mng
-            )
-            company_board = Board.objects.create(
-                company=new_company,
-                board_type="PRIMARY",
-                name="Primary Board"
+            profile.full_clean()
+            profile.save()
+            board = Board.objects.create(
+                owner=user,
+                board_type=Board.boardTypeChoices.primary,
+                name="Personal Board",
             )
             Galaxy.objects.create(
-                board=company_board,
+                board=board,
                 name="Primary Galaxy",
-                x_position = 100,
-                y_position = 100,
+                x_position=100,
+                y_position=100,
                 width=500,
-                height=500
+                height=500,
             )
-
+    except IntegrityError:
         return Response(
-            {"message": "Company and administration account registered successfully!"}, 
-            status=status.HTTP_201_CREATED
+            {"error": "An account with those details already exists."},
+            status=status.HTTP_400_BAD_REQUEST,
         )
+    except ValidationError as error:
+        return Response({"error": error.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
 
-    except ValidationError as exc:
-        return Response({"error": exc.message_dict}, status=status.HTTP_400_BAD_REQUEST)
-    except IntegrityError as e:
-        return Response({"error": f"Database integrity error: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
-    except Exception as e:
-        return Response(
-            {"error": f"An unexpected error occurred: {str(e)}"},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
-        )
+    return Response({"message": "Account created successfully."}, status=status.HTTP_201_CREATED)
 
 
-class EmployeeRegistation(APIView):
+def team_details(team, include_code=False):
+    details = {
+        "id": team.id,
+        "name": team.name,
+        "domain": team.domain,
+        "lead_id": team.created_by_id,
+    }
+    if include_code:
+        details["code"] = team.code
+    return details
+
+
+class TeamView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        profile = request.user.userprofile
+        if not profile.team:
+            return Response({"team": None}, status=status.HTTP_200_OK)
+
+        team = profile.team
+        is_lead = team.created_by_id == request.user.id
+        result = team_details(team, include_code=is_lead)
+        result["role"] = "LEAD" if is_lead else "MEMBER"
+        result["members"] = [
+            {"id": member.user_id, "name": member.name, "username": member.user.username}
+            for member in team.members.select_related("user").order_by("name")
+        ]
+        result["requests"] = []
+        if is_lead:
+            result["requests"] = [
+                {
+                    "id": join_request.id,
+                    "name": join_request.user.userprofile.name,
+                    "username": join_request.user.username,
+                }
+                for join_request in team.join_requests.filter(
+                    status=TeamJoinRequest.Status.PENDING
+                ).select_related("user", "user__userprofile")
+            ]
+        return Response({"team": result}, status=status.HTTP_200_OK)
+
     def post(self, request):
-        data=request.data
-        name = data.get('name')
-        mail = data.get('mail')
-        empId = data.get('empId')
-        username = data.get('username')
-        password = data.get('password')
-        role = data.get('role')
-        # company = data.get('company')
-        # companyId = data.get('companyId')
+        profile = request.user.userprofile
+        if profile.team_id:
+            return Response({"error": "Leave your current team before creating one."}, status=status.HTTP_400_BAD_REQUEST)
 
-        required_fields = {
-            "Name": name,
-            "Email": mail,
-            "Employee Id": empId,
-            "Username": username,
-            "Password": password,
-            "Role": role,
-            # "Company": company,
-            # "Company Id": companyId
-        }
-        missing_fields = [name for name, value in required_fields.items() if not value]
-        if missing_fields:
-            return Response(
-                {"error": f"{', '.join(missing_fields)} are required fields."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-    
-        if User.objects.filter(username=username).exists():
-            return Response({"error": "Username is already taken."}, status=status.HTTP_400_BAD_REQUEST)
-    
-        if UserProfile.objects.filter(mail=mail).exists():
-            return Response({"error": "An email with this email already exists."}, status=status.HTTP_400_BAD_REQUEST)
+        name = str(request.data.get("name", "")).strip()
+        domain = str(request.data.get("domain", "")).strip().lower() or None
+        if not name:
+            return Response({"error": "Team name is required."}, status=status.HTTP_400_BAD_REQUEST)
 
-        if request.user.userprofile.role != "MANAGEMENT":
-            return Response({"error":"Should be management of the company to add company users."}, status=status.HTTP_400_BAD_REQUEST)
-    
         try:
             with transaction.atomic():
-                
-                new_user = User.objects.create_user(
-                    username=username,
-                    password=password  
+                team = Team(name=name, domain=domain, created_by=request.user)
+                team.full_clean()
+                team.save()
+                profile.team = team
+                profile.role = UserProfile.Role.LEAD
+                profile.save(update_fields=["team", "role"])
+                Board.objects.create(
+                    team=team,
+                    board_type=Board.boardTypeChoices.team,
+                    name="Team Board",
                 )
-    
-                new_company_employee = UserProfile.objects.create(
-                    name=name,
-                    user=new_user,
-                    empId=empId,
-                    mail=mail,
-                    role=role,
-                    company=request.user.userprofile.company
-                )
-    
-            return Response(
-                {"message": "Company employee account registered successfully!"}, 
-                status=status.HTTP_201_CREATED
-            )
-    
-        except ValidationError as exc:
-            return Response({"error": exc.message_dict}, status=status.HTTP_400_BAD_REQUEST)
         except IntegrityError:
-            return Response({"error": "An account with those details already exists."}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception:
             return Response(
-                {"error": "An error occurred while registering the company employee."},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                {"error": "That team domain is already in use."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
-    
+        except ValidationError as error:
+            return Response({"error": error.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {"team": team_details(team, include_code=True)},
+            status=status.HTTP_201_CREATED,
+        )
 
-class CompanyEmployeesCount(APIView):
+
+class TeamJoinView(APIView):
     permission_classes = [IsAuthenticated]
-    def get(self, request):
 
-        if request.user.userprofile.role != "MANAGEMENT":
-            return Response({"error":"Should be management to request this data"}, status=status.HTTP_400_BAD_REQUEST)
+    def post(self, request):
+        profile = request.user.userprofile
+        code = str(request.data.get("code", "")).strip().upper()
+        if profile.team_id:
+            return Response({"error": "You are already on a team."}, status=status.HTTP_400_BAD_REQUEST)
 
-        company = request.user.userprofile.company
-        total_company_employees = UserProfile.objects.filter(company=company)
-        management_company_count = total_company_employees.filter(role=UserProfile.role_choices.mng).count()
-        employee_company_count = total_company_employees.filter(role=UserProfile.role_choices.emp).count()
+        team = get_object_or_404(Team, code=code)
+        if team.created_by_id == request.user.id:
+            return Response({"error": "You already lead this team."}, status=status.HTTP_400_BAD_REQUEST)
+        join_request, created = TeamJoinRequest.objects.get_or_create(
+            team=team,
+            user=request.user,
+            status=TeamJoinRequest.Status.PENDING,
+        )
+        if not created:
+            return Response({"message": "Your request is already pending."}, status=status.HTTP_200_OK)
+        return Response({"message": "Join request sent."}, status=status.HTTP_201_CREATED)
 
-        return Response({
-            "Company": company.name,
-            "Total_Company_Employees": total_company_employees.count(),
-            "Management": management_company_count,
-            "Employees": employee_company_count
-        })
+
+class TeamJoinRequestView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, request_id):
+        join_request = get_object_or_404(
+            TeamJoinRequest.objects.select_related("team", "user"),
+            id=request_id,
+            team__created_by=request.user,
+            status=TeamJoinRequest.Status.PENDING,
+        )
+        decision = request.data.get("decision")
+        if decision not in {"ACCEPTED", "DECLINED"}:
+            return Response({"error": "Decision must be ACCEPTED or DECLINED."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            join_request.status = decision
+            join_request.save(update_fields=["status"])
+            if decision == TeamJoinRequest.Status.ACCEPTED:
+                member = join_request.user.userprofile
+                if member.team_id:
+                    join_request.status = TeamJoinRequest.Status.DECLINED
+                    join_request.save(update_fields=["status"])
+                    return Response(
+                        {"error": "This user has already joined another team."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                member.team = join_request.team
+                member.role = UserProfile.Role.MEMBER
+                member.save(update_fields=["team", "role"])
+        return Response({"message": f"Request {decision.lower()}."}, status=status.HTTP_200_OK)
+
+
+class TeamMemberView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, user_id):
+        profile = request.user.userprofile
+        if not profile.team_id or profile.team.created_by_id != request.user.id:
+            return Response({"error": "Only the team lead can remove members."}, status=status.HTTP_403_FORBIDDEN)
+        member = get_object_or_404(
+            UserProfile,
+            team=profile.team,
+            user_id=user_id,
+        )
+        if member.user_id == request.user.id:
+            return Response({"error": "The team lead cannot remove themself."}, status=status.HTTP_400_BAD_REQUEST)
+        member.team = None
+        member.role = UserProfile.Role.MEMBER
+        member.save(update_fields=["team", "role"])
+        return Response(status=status.HTTP_204_NO_CONTENT)

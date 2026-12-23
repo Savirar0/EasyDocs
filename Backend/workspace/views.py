@@ -20,6 +20,7 @@ from .link_metadata import (
     UnsafeLinkError,
 )
 from .models import Asset, Board, BrowserTabs, Galaxy
+from .access import accessible_boards
 from .serializers import (
     AssetSerializer,
     BrowserTabsSerializer,
@@ -436,10 +437,11 @@ class BoardListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        company = request.user.userprofile.company
-        boards = list(Board.objects.filter(company=company).annotate(
+        boards = list(accessible_boards(request.user).annotate(
             galaxy_count=Count('galaxies')
-        ).values('id', 'name', 'board_type', 'galaxy_count'))
+        ).values('id', 'name', 'board_type', 'galaxy_count', 'team__name'))
+        for board in boards:
+            board['team_name'] = board.pop('team__name')
 
         return Response(boards, status=status.HTTP_200_OK)
 
@@ -448,12 +450,14 @@ class BoardView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, board_id=None):
-        company = request.user.userprofile.company
-
         if board_id:
-            board = get_object_or_404(Board, id=board_id, company=company)
+            board = get_object_or_404(accessible_boards(request.user), id=board_id)
         else:
-            board = get_object_or_404(Board, company=company, board_type="PRIMARY")
+            board = get_object_or_404(
+                accessible_boards(request.user),
+                owner=request.user,
+                board_type=Board.boardTypeChoices.primary,
+            )
 
         galaxies = Galaxy.objects.filter(board=board).prefetch_related(
             'assets',
@@ -496,7 +500,7 @@ class BoardView(APIView):
         ).data
 
         return Response({
-            "company": company.name,
+            "team": board.team.name if board.team_id else None,
             "id": board.id,
             "board": board.name,
             "board_type": board.board_type,
@@ -507,7 +511,7 @@ class BoardView(APIView):
 class AssetView(APIView):
     permission_classes = [IsAuthenticated]
     def post(self, request):
-        serializer = AssetSerializer(data=request.data)
+        serializer = AssetSerializer(data=request.data, context={"request": request})
         if serializer.is_valid():
             serializer.save(uploaded_by=request.user)
             return Response({"Success":"True", "data":serializer.data}, status=status.HTTP_201_CREATED)
@@ -515,9 +519,17 @@ class AssetView(APIView):
         return Response({"Success":"False", "errors":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
     def patch(self, request, pk):
-        company=request.auth.get("company_id")
-        asset_instance = get_object_or_404(Asset, id=pk, galaxy__board__company=company)
-        serializer = AssetSerializer(asset_instance, data=request.data, partial=True)
+        asset_instance = get_object_or_404(
+            Asset,
+            id=pk,
+            galaxy__board__in=accessible_boards(request.user),
+        )
+        serializer = AssetSerializer(
+            asset_instance,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
         if serializer.is_valid():
             serializer.save(uploaded_by=request.user)
             return Response({"Success":"True", "data":serializer.data}, status=status.HTTP_200_OK)
@@ -525,8 +537,11 @@ class AssetView(APIView):
         return Response({"Success":"False", "errors":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, pk):
-        company=request.auth.get("company_id")
-        asset_instance = get_object_or_404(Asset, id=pk, galaxy__board__company=company)
+        asset_instance = get_object_or_404(
+            Asset,
+            id=pk,
+            galaxy__board__in=accessible_boards(request.user),
+        )
         asset_instance.file.delete(save=False)  
         asset_instance.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -534,26 +549,37 @@ class AssetView(APIView):
 class GalaxyView(APIView):
     permission_classes = [IsAuthenticated]
     def post(self, request):
-        serializer = GalaxySerializer(data=request.data)
+        serializer = GalaxySerializer(data=request.data, context={"request": request})
         if serializer.is_valid():
             serializer.save()
             return Response({"Success":"True", "data":serializer.data}, status=status.HTTP_201_CREATED)
         return Response({"Success":"False", "errors":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
     def patch(self, request, pk):
-        company_id = request.auth.get("company_id")
-        galaxy_instance = get_object_or_404(Galaxy, id=pk, board__company=company_id)
-        serializer = GalaxySerializer(galaxy_instance, data=request.data, partial=True)
+        galaxy_instance = get_object_or_404(
+            Galaxy,
+            id=pk,
+            board__in=accessible_boards(request.user),
+        )
+        serializer = GalaxySerializer(
+            galaxy_instance,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
         if serializer.is_valid():
             serializer.save()
             return Response({"Success":"True", "data":serializer.data}, status=status.HTTP_200_OK)
         return Response({"Success":"False", "errors":serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, pk):
-            company_id = request.auth.get("company_id")
-            galaxy_instance = get_object_or_404(Galaxy, id=pk, board__company=company_id)
-            galaxy_instance.delete()
-            return Response(status=status.HTTP_204_NO_CONTENT)
+        galaxy_instance = get_object_or_404(
+            Galaxy,
+            id=pk,
+            board__in=accessible_boards(request.user),
+        )
+        galaxy_instance.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 class BrowserTabsView(APIView):
     permission_classes = [IsAuthenticated]
@@ -594,11 +620,10 @@ class BrowserTabsView(APIView):
         )
 
     def patch(self, request, pk):
-        company = request.user.userprofile.company
         browser_tab = get_object_or_404(
             BrowserTabs,
             id=pk,
-            board__company=company,
+            board__in=accessible_boards(request.user),
         )
         serializer = BrowserTabsSerializer(
             browser_tab,
@@ -629,11 +654,10 @@ class BrowserTabsView(APIView):
         )
 
     def delete(self, request, pk):
-        company = request.user.userprofile.company
         browser_tab = get_object_or_404(
             BrowserTabs,
             id=pk,
-            board__company=company,
+            board__in=accessible_boards(request.user),
         )
         browser_tab.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

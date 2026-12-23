@@ -2,7 +2,9 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
-    path('register-company/', views.register_company, name='register-company'),
-    path('register-employee/', views.EmployeeRegistation.as_view(), name='register-employee'),
-    path('company-employee-count/', views.CompanyEmployeesCount.as_view(), name='company-employee-count')
+    path('register/', views.register, name='register'),
+    path('team/', views.TeamView.as_view(), name='team'),
+    path('team/join/', views.TeamJoinView.as_view(), name='team-join'),
+    path('team/requests/<int:request_id>/', views.TeamJoinRequestView.as_view(), name='team-join-request'),
+    path('team/members/<int:user_id>/', views.TeamMemberView.as_view(), name='team-member'),
 ]

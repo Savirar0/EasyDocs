@@ -1,5 +1,5 @@
 from django.db import models
-from accounts.models import Company
+from accounts.models import Team
 from django.contrib.auth.models import User
 import uuid
 
@@ -9,14 +9,48 @@ class Board(models.Model):
 
     class boardTypeChoices(models.TextChoices):
         primary = "PRIMARY","Primary"
+        team = "TEAM", "Team"
         client = "CLIENT", "Client"
         custom = "CUSTOM", "Custom"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, unique=True, editable=False)
-    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+    owner = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="boards",
+    )
+    team = models.ForeignKey(
+        Team,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="boards",
+    )
     board_type = models.CharField(max_length=20,choices=boardTypeChoices.choices, default=boardTypeChoices.primary)
     name = models.CharField(max_length=225, blank=True)
 
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(owner__isnull=False, team__isnull=True)
+                    | models.Q(owner__isnull=True, team__isnull=False)
+                ),
+                name="board_has_one_owner",
+            ),
+            models.UniqueConstraint(
+                fields=["owner"],
+                condition=models.Q(board_type="PRIMARY"),
+                name="one_primary_board_per_user",
+            ),
+            models.UniqueConstraint(
+                fields=["team"],
+                condition=models.Q(board_type="TEAM"),
+                name="one_team_board_per_team",
+            ),
+        ]
 
 
 
@@ -58,4 +92,3 @@ class BrowserTabs(models.Model):
     default_height = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
     
-

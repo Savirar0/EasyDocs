@@ -4,7 +4,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 from unittest.mock import Mock, patch
 
-from accounts.models import Company, UserProfile
+from accounts.models import Team, UserProfile
 from .link_metadata import (
     MetadataFetchError,
     UnsafeLinkError,
@@ -15,26 +15,24 @@ from .models import Board, BrowserTabs, Galaxy
 
 class BrowserTabsViewTests(TestCase):
     def setUp(self):
-        self.company = Company.objects.create(
-            name='Example Company',
-            username='example-company',
-            mail='company@example.com',
-            phone_number='+12345678901',
-            location='Example City',
-        )
         self.user = User.objects.create_user(
             username='example-user',
             password='test-password',
+        )
+        self.team = Team.objects.create(
+            name='Example Team',
+            created_by=self.user,
         )
         UserProfile.objects.create(
             user=self.user,
             name='Example User',
             mail='user@example.com',
-            role=UserProfile.role_choices.mng,
-            company=self.company,
+            role=UserProfile.Role.LEAD,
+            team=self.team,
         )
         self.board = Board.objects.create(
-            company=self.company,
+            team=self.team,
+            board_type=Board.boardTypeChoices.team,
             name='Example Board',
         )
         self.galaxy = Galaxy.objects.create(
@@ -287,7 +285,7 @@ class BrowserTabsViewTests(TestCase):
 
     def test_create_rejects_a_galaxy_from_a_different_board(self):
         other_board = Board.objects.create(
-            company=self.company,
+            team=self.team,
             name='Other Board',
         )
         other_galaxy = Galaxy.objects.create(

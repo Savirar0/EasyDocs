@@ -69,6 +69,8 @@ const MORE_TOOLS = [
 function Boards() {
   const { token, authFetch } = useAuth();
   const [board, setBoard] = useState(null);
+  const [boardOptions, setBoardOptions] = useState([]);
+  const [selectedBoardId, setSelectedBoardId] = useState("");
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [assetDialogOpen, setAssetDialogOpen] = useState(false);
   const [galaxyDialogOpen, setGalaxyDialogOpen] = useState(false);
@@ -795,24 +797,32 @@ function Boards() {
     return null;
   };
 
-  const getPrimaryBoard = async () => {
+  const getPrimaryBoard = async (boardId = "") => {
     if (!token) return;
 
     try {
       const response = await authFetch(
-        "http://127.0.0.1:8000/api/workspace/board/"
+        boardId
+          ? `http://127.0.0.1:8000/api/workspace/board/${boardId}/`
+          : "http://127.0.0.1:8000/api/workspace/board/"
       );
       if (!response.ok) {
         throw new Error(`Failed to fetch board (${response.status})`);
       }
       const data = await response.json();
       setBoard(data);
+      setSelectedBoardId(String(data.id));
       setNodes(
         mapBoardNodes({
           galaxiesList: data.galaxies,
           browserTabsList: data.browsertabs,
         })
       );
+      const boardsResponse = await authFetch("http://127.0.0.1:8000/api/workspace/boards/");
+      if (!boardsResponse.ok) {
+        throw new Error(`Failed to fetch boards (${boardsResponse.status})`);
+      }
+      setBoardOptions(await boardsResponse.json());
     } catch (error) {
       console.error("Dashboard Fetch Error:", error);
     }
@@ -879,7 +889,7 @@ function Boards() {
         throw new Error(JSON.stringify(data.errors || data));
       }
 
-      await getPrimaryBoard();
+      await getPrimaryBoard(selectedBoardId);
       setAssetDialogOpen(false);
     } catch (error) {
       console.error("Asset upload error:", error);
@@ -929,7 +939,7 @@ function Boards() {
         throw new Error(JSON.stringify(data.errors || data));
       }
 
-      await getPrimaryBoard();
+      await getPrimaryBoard(selectedBoardId);
       setGalaxyDialogOpen(false);
     } catch (error) {
       console.error("Galaxy creation error:", error);
@@ -987,7 +997,7 @@ function Boards() {
         throw new Error(JSON.stringify(result.errors || result));
       }
 
-      await getPrimaryBoard();
+      await getPrimaryBoard(selectedBoardId);
       setBrowserTabDialogOpen(false);
       setMoreOpen(false);
     } catch (error) {
@@ -1005,8 +1015,20 @@ function Boards() {
   return (
     <div ref={ref} className="relative w-screen h-screen bg-slate-50">
       {board && (
-        <div className="absolute top-4 left-4 z-10 rounded-lg bg-white/80 backdrop-blur px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm border border-slate-200">
-          {board.company} · {board.board}
+        <div className="absolute left-4 top-4 z-10 flex items-center gap-2 rounded-lg border border-slate-200 bg-white/90 px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm backdrop-blur">
+          <span>{board.team || "Personal"} ·</span>
+          <select
+            aria-label="Choose board"
+            className="max-w-52 bg-transparent outline-none"
+            value={selectedBoardId}
+            onChange={(event) => getPrimaryBoard(event.target.value)}
+          >
+            {boardOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.name || option.board_type}
+              </option>
+            ))}
+          </select>
         </div>
       )}
       <ReactFlow

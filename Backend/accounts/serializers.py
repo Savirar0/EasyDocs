@@ -6,12 +6,14 @@ class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
         token = super().get_token(user)
 
         try:
-            token['role'] = user.userprofile.role
-            token['company_id'] = user.userprofile.company.id
-            token['company_name'] = user.userprofile.company.name
+            profile = user.userprofile
         except AttributeError:
-            token['role'] = 'ADMIN'
-            token['company_id'] = None
-            token['company_name'] = None
+            token['role'] = 'MEMBER'
+            token['team_id'] = None
+            token['team_name'] = None
+        else:
+            token['role'] = profile.role
+            token['team_id'] = profile.team_id
+            token['team_name'] = profile.team.name if profile.team_id else None
 
         return token

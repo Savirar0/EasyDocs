@@ -1,37 +1,89 @@
-from django.db import models
-from django.core.validators import RegexValidator
-from django.contrib.auth.models import User
+import secrets
+import uuid
 
-# Create your models here.
-class Company(models.Model):
-    phone_validator = RegexValidator(
-        regex=r'^\+?1?\d{9,13}$',
-        message="Phone number must be entered in the format: '+999999999'. Up to 13 digits allowed."
-    )
+from django.contrib.auth.models import User
+from django.core.validators import RegexValidator
+from django.db import models
+
+
+def generate_team_code():
+    return secrets.token_hex(8).upper()
+
+
+class Team(models.Model):
     domain_validator = RegexValidator(
         regex=r'^[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9](?:\.[a-zA-Z]{2,})+$',
-        message="Please enter a valid domain name (e.g., 'company.com'). Do not include http:// or https://"
+        message="Enter a domain like 'company.com', without http:// or https://.",
     )
     name = models.CharField(max_length=117, help_text="Please enter your company name.")
-    username = models.SlugField(max_length=99, unique=True, help_text="Enter an username associated with your company.")
-    mail = models.EmailField(unique=True, help_text="Your company mail.") 
-    phone_number = models.CharField(
-        validators=[phone_validator], 
-        max_length=17,
+    domain = models.CharField(
+        max_length=256,
         unique=True,
-        help_text="Enter an phone number associated with your company."
+        null=True,
+        blank=True,
+        validators=[domain_validator],
     )
-    domain = models.CharField( max_length=256, unique=True, help_text="Enter your official company domain (e.g., company.com)." , null=True, blank=True, validators=[domain_validator])
-    location = models.CharField( max_length=100, help_text="Your company office location.")
+    code = models.CharField(max_length=16, unique=True, default=generate_team_code)
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_teams",
+    )
+
 
 class UserProfile(models.Model):
-    
-    class role_choices(models.TextChoices):
-        mng = "MANAGEMENT", "Management"
-        emp = "EMPLOYEE", "Employee"
+    class Role(models.TextChoices):
+        LEAD = "LEAD", "Lead"
+        MEMBER = "MEMBER", "Member"
+
     name = models.CharField(max_length=30)
     mail = models.EmailField(max_length=50, unique=True)
     empId = models.CharField(max_length=10, unique=True, null=True, blank=True)
     user = models.OneToOneField(User, on_delete=models.CASCADE)
-    role = models.CharField(max_length=20, choices=role_choices.choices)
-    company = models.ForeignKey(Company, on_delete=models.CASCADE)
+    role = models.CharField(
+        max_length=20,
+        choices=Role.choices,
+        default=Role.MEMBER,
+    )
+    team = models.ForeignKey(
+        Team,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="members",
+    )
+
+
+class TeamJoinRequest(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        ACCEPTED = "ACCEPTED", "Accepted"
+        DECLINED = "DECLINED", "Declined"
+
+    team = models.ForeignKey(
+        Team,
+        on_delete=models.CASCADE,
+        related_name="join_requests",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="team_join_requests",
+    )
+    status = models.CharField(
+        max_length=10,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["team", "user"],
+                condition=models.Q(status="PENDING"),
+                name="one_pending_team_join_request",
+            )
+        ]

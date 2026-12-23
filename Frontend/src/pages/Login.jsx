@@ -1,7 +1,6 @@
 import { useActionState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/auth'
-import CompanyRegistration from './CompanyRegistration';
 
 
 function Login() {
@@ -76,7 +75,7 @@ function Login() {
                             </a>
                         </div>
                         <Link to="/registration" className="w-full mt-2 px-6 py-3 text-center text-sm font-medium tracking-wide text-white capitalize transition-colors duration-300 transform bg-blue-500 rounded-lg md:w-1/2 hover:bg-blue-400 focus:outline-none focus:ring focus:ring-blue-300 focus:ring-opacity-50">
-                            Company Registration
+                            Create an account
                         </Link>
                     </div>
                     

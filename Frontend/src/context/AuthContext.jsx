@@ -6,8 +6,8 @@ const API_TIMEOUT_MS = 10000;
 const EMPTY_SESSION = {
     token: null,
     role: null,
-    companyId: null,
-    companyName: null,
+    teamId: null,
+    teamName: null,
 };
 
 const getSessionFromToken = (accessToken) => {
@@ -19,8 +19,8 @@ const getSessionFromToken = (accessToken) => {
     return {
         token: accessToken,
         role: decoded.role || null,
-        companyId: decoded.company_id || null,
-        companyName: decoded.company_name || null,
+        teamId: decoded.team_id || null,
+        teamName: decoded.team_name || null,
     };
 };
 
@@ -39,7 +39,7 @@ const getStoredSession = () => {
 
 export const AuthProvider = ({ children }) => {
     const [session, setSession] = useState(getStoredSession);
-    const { token, role, companyId, companyName } = session;
+    const { token, role, teamId, teamName } = session;
 
     const loginUser = async (username, password) => {
         try {
@@ -132,7 +132,7 @@ export const AuthProvider = ({ children }) => {
     }, [logoutUser, token]);
 
     return (
-        <AuthContext.Provider value={{ token, role, companyId, companyName, isAuthenticated: Boolean(token), loginUser, logoutUser, authFetch }}>
+        <AuthContext.Provider value={{ token, role, teamId, teamName, isAuthenticated: Boolean(token), loginUser, logoutUser, authFetch }}>
             {children}
         </AuthContext.Provider>
     );
