@@ -85,7 +85,10 @@ function Boards() {
   const [rightClickMenu, setRightClickMenu] = useState();
 
   const ref = useRef(null)
+  const moreMenuRef = useRef(null);
   const flowInstanceRef = useRef(null);
+  const selectedBoardIdRef = useRef("");
+  const boardLoadRequestRef = useRef(0);
 
   const getBrowserTabDefaultSize = (galaxyId = null, galaxies = board?.galaxies) => {
     const galaxy = galaxyId && galaxies?.find(
@@ -800,6 +803,9 @@ function Boards() {
   const getPrimaryBoard = async (boardId = "") => {
     if (!token) return;
 
+    const requestId = ++boardLoadRequestRef.current;
+    if (boardId) selectedBoardIdRef.current = String(boardId);
+
     try {
       const response = await authFetch(
         boardId
@@ -810,8 +816,11 @@ function Boards() {
         throw new Error(`Failed to fetch board (${response.status})`);
       }
       const data = await response.json();
+      if (requestId !== boardLoadRequestRef.current) return;
       setBoard(data);
-      setSelectedBoardId(String(data.id));
+      const resolvedBoardId = String(data.id);
+      selectedBoardIdRef.current = resolvedBoardId;
+      setSelectedBoardId(resolvedBoardId);
       setNodes(
         mapBoardNodes({
           galaxiesList: data.galaxies,
@@ -822,7 +831,9 @@ function Boards() {
       if (!boardsResponse.ok) {
         throw new Error(`Failed to fetch boards (${boardsResponse.status})`);
       }
-      setBoardOptions(await boardsResponse.json());
+      const boards = await boardsResponse.json();
+      if (requestId !== boardLoadRequestRef.current) return;
+      setBoardOptions(boards);
     } catch (error) {
       console.error("Dashboard Fetch Error:", error);
     }
@@ -1009,8 +1020,28 @@ function Boards() {
   };
 
   useEffect(() => {
-    getPrimaryBoard();
+    getPrimaryBoard(selectedBoardIdRef.current);
   }, [token]);
+
+  useEffect(() => {
+    if (!moreOpen) return undefined;
+
+    const closeOnOutsidePointer = (event) => {
+      if (!moreMenuRef.current?.contains(event.target)) {
+        setMoreOpen(false);
+      }
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setMoreOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [moreOpen]);
 
   return (
     <div ref={ref} className="relative w-screen h-screen bg-slate-50">
@@ -1021,7 +1052,10 @@ function Boards() {
             aria-label="Choose board"
             className="max-w-52 bg-transparent outline-none"
             value={selectedBoardId}
-            onChange={(event) => getPrimaryBoard(event.target.value)}
+            onChange={(event) => {
+              selectedBoardIdRef.current = event.target.value;
+              getPrimaryBoard(event.target.value);
+            }}
           >
             {boardOptions.map((option) => (
               <option key={option.id} value={option.id}>
@@ -1261,7 +1295,7 @@ function Boards() {
             </DialogContent>
           </Dialog>
 
-          <div className="relative">
+          <div className="relative" ref={moreMenuRef}>
             {moreOpen && (
               <div
                 id="board-more-options"
@@ -1294,6 +1328,9 @@ function Boards() {
                       key={label}
                       type="button"
                       disabled={label !== "Browser Tab"}
+                      title={label === "Browser Tab"
+                        ? "Best for quick Wikipedia research and YouTube/Spotify embed links. Reddit, logins, and restricted sites won't open here."
+                        : undefined}
                       aria-label={
                         label === "Browser Tab"
                           ? "Add a browser tab"
@@ -1302,7 +1339,7 @@ function Boards() {
                       onClick={label === "Browser Tab"
                         ? () => setBrowserTabDialogOpen(true)
                         : undefined}
-                      className={`flex min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-left text-slate-700 shadow-sm transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 ${
+                      className={`relative flex min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-left text-slate-700 shadow-sm transition-colors hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 ${
                         size === "wide"
                           ? "col-span-2 flex-row"
                           : size === "tall"
@@ -1311,6 +1348,14 @@ function Boards() {
                       }`}
                     >
                       <Icon aria-hidden="true" className="size-5 shrink-0 text-slate-600" />
+                      {label === "Browser Tab" && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute right-1.5 top-1.5 inline-flex size-4 items-center justify-center rounded-full bg-amber-300 text-[10px] font-bold leading-none text-amber-950 shadow-sm"
+                        >
+                          i
+                        </span>
+                      )}
                       <span className="min-w-0">
                         <span className="block truncate text-xs font-medium">{label}</span>
                         {label !== "Browser Tab" && (

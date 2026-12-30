@@ -11,8 +11,9 @@ import Dashboard from './pages/Dashboard'
 import CompanyRegistration from './pages/CompanyRegistration'
 
 const ProtectedRoutes = () => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isAuthReady } = useAuth();
 
+  if (!isAuthReady) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
 
   return <Outlet />;

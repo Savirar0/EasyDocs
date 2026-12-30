@@ -4,6 +4,7 @@ import {
   Ellipsis,
   ExternalLink,
   Globe2,
+  Info,
   LoaderCircle,
   RotateCw,
   Search,
@@ -28,7 +29,7 @@ import {
 
 const PROXY_ORIGIN = LOCAL_BACKEND_ORIGIN;
 const PROXY_BASE_URL = browserTabProxyUrl();
-const IDLE_UNLOAD_DELAY = 3 * 60 * 1000;
+const IDLE_UNLOAD_DELAY = 7 * 60 * 1000;
 
 function isSafeHttpUrl(value) {
   if (typeof value !== "string" || !value.trim()) return false;
@@ -62,6 +63,162 @@ function resolveSearchUrl(value) {
   return `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
 }
 
+function getKnownEmbedUrl(value) {
+  let pageUrl;
+  try {
+    pageUrl = new URL(value);
+  } catch {
+    return "";
+  }
+
+  const hostname = pageUrl.hostname.toLowerCase().replace(/^www\./, "");
+  const pathParts = pageUrl.pathname.split("/").filter(Boolean);
+
+  if (
+    ["youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(
+      hostname
+    )
+  ) {
+    if (/\/(?:embed|player)\//i.test(pageUrl.pathname)) {
+      pageUrl.searchParams.set("origin", window.location.origin);
+      return pageUrl.toString();
+    }
+
+    const playlist = pageUrl.searchParams.get("list");
+    if (pathParts[0] === "playlist" && playlist) {
+      const playlistUrl = new URL("https://www.youtube.com/embed/videoseries");
+      playlistUrl.searchParams.set("list", playlist);
+      return playlistUrl.toString();
+    }
+
+    const videoId =
+      hostname === "youtu.be"
+        ? pathParts[0]
+        : pathParts[0] === "watch"
+          ? pageUrl.searchParams.get("v")
+          : ["shorts", "live"].includes(pathParts[0])
+            ? pathParts[1]
+            : "";
+    if (!videoId || !/^[\w-]{6,20}$/.test(videoId)) return "";
+
+    const embedUrl = new URL(`https://www.youtube.com/embed/${videoId}`);
+    embedUrl.searchParams.set("origin", window.location.origin);
+    const start = pageUrl.searchParams.get("start") || pageUrl.searchParams.get("t");
+    if (start) {
+      const seconds = /^\d+$/.test(start)
+        ? Number(start)
+        : start.match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/i);
+      const startSeconds = Array.isArray(seconds)
+        ? (Number(seconds[1] || 0) * 3600) +
+          (Number(seconds[2] || 0) * 60) +
+          Number(seconds[3] || 0)
+        : seconds;
+      if (Number.isFinite(startSeconds) && startSeconds > 0) {
+        embedUrl.searchParams.set("start", String(startSeconds));
+      }
+    }
+    return embedUrl.toString();
+  }
+
+  if (hostname === "open.spotify.com") {
+    if (/\/embed\//i.test(pageUrl.pathname)) return value;
+    const media = pageUrl.pathname.match(
+      /\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?(track|album|playlist|episode|show)\/([a-zA-Z0-9]+)/
+    );
+    if (!media) return "";
+    return `https://open.spotify.com/embed/${media[1]}/${media[2]}`;
+  }
+
+  if (hostname === "vimeo.com" || hostname === "player.vimeo.com") {
+    if (/\/player\//i.test(pageUrl.pathname)) return value;
+    const videoId = pageUrl.pathname.match(/\/(?:video\/)?(\d+)(?:\/|$)/)?.[1];
+    if (!videoId) return "";
+    const embedUrl = new URL(`https://player.vimeo.com/video/${videoId}`);
+    const privacyHash = pageUrl.searchParams.get("h");
+    if (privacyHash) embedUrl.searchParams.set("h", privacyHash);
+    return embedUrl.toString();
+  }
+
+  if (hostname === "figma.com") {
+    if (/\/embed(?:\/|$)/i.test(pageUrl.pathname)) return value;
+    if (!/^\/(?:design|file|proto)\//i.test(pageUrl.pathname)) return "";
+    return `https://www.figma.com/embed?embed_host=share&url=${encodeURIComponent(value)}`;
+  }
+
+  if (hostname === "codepen.io") {
+    if (/\/embed\//i.test(pageUrl.pathname)) return value;
+    const pen = pageUrl.pathname.match(/^\/([^/]+)\/pen\/([^/]+)/);
+    return pen
+      ? `https://codepen.io/${pen[1]}/embed/${pen[2]}?default-tab=result`
+      : "";
+  }
+
+  if (hostname === "codesandbox.io") {
+    if (/\/embed\//i.test(pageUrl.pathname)) return value;
+    const sandboxId = pageUrl.pathname.match(/\/(?:s|p\/sandbox)\/([^/]+)/)?.[1];
+    return sandboxId
+      ? `https://codesandbox.io/embed/${sandboxId}?view=preview`
+      : "";
+  }
+
+  if (hostname === "loom.com") {
+    if (/\/embed\//i.test(pageUrl.pathname)) return value;
+    const videoId = pageUrl.pathname.match(/^\/(?:share|v)\/([^/]+)/)?.[1];
+    return videoId ? `https://www.loom.com/embed/${videoId}` : "";
+  }
+
+  return "";
+}
+
+function isKnownMediaDomain(value) {
+  try {
+    const hostname = new URL(value).hostname.toLowerCase();
+    return [
+      "youtube.com",
+      "www.youtube.com",
+      "m.youtube.com",
+      "music.youtube.com",
+      "youtu.be",
+      "open.spotify.com",
+    ].includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
+async function resolveFrameTarget(value, tabId, token, verifyShell = true) {
+  const knownEmbedUrl = getKnownEmbedUrl(value);
+  if (knownEmbedUrl) return { type: "direct", url: knownEmbedUrl };
+  if (isKnownMediaDomain(value)) return { type: "unsupported", url: value };
+
+  const inspectUrl = new URL(PROXY_BASE_URL);
+  inspectUrl.searchParams.set("url", value);
+  inspectUrl.searchParams.set("token", token);
+  inspectUrl.searchParams.set("tabId", String(tabId));
+  inspectUrl.searchParams.set("inspect", "1");
+  if (verifyShell) inspectUrl.searchParams.set("verify", "1");
+
+  const response = await fetch(inspectUrl);
+  if (!response.ok) {
+    throw new Error(`Could not inspect this website (${response.status}).`);
+  }
+
+  const result = await response.json();
+  if (
+    result.type === "BROWSER_TAB_DIRECT_EMBED" &&
+    isSafeHttpUrl(result.url)
+  ) {
+    return { type: "direct", url: result.url };
+  }
+  if (
+    result.type === "BROWSER_TAB_UNSUPPORTED" &&
+    isSafeHttpUrl(result.url)
+  ) {
+    return { type: "unsupported", url: result.url };
+  }
+  return { type: "proxy", url: value };
+}
+
 function BrowserTab({ id, data, selected, dragging }) {
   const { token } = useAuth();
   const title = data?.label || "New Browser Tab";
@@ -71,12 +228,15 @@ function BrowserTab({ id, data, selected, dragging }) {
   const [searchValue, setSearchValue] = useState(url);
   const [activeUrl, setActiveUrl] = useState(url);
   const [iframeUrl, setIframeUrl] = useState(url);
+  const [directEmbedUrl, setDirectEmbedUrl] = useState(() => getKnownEmbedUrl(url));
+  const [unsupportedUrl, setUnsupportedUrl] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [isTabLoaded, setIsTabLoaded] = useState(false);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [usageTipsOpen, setUsageTipsOpen] = useState(false);
 
   const [isResizing, setIsResizing] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
@@ -84,8 +244,11 @@ function BrowserTab({ id, data, selected, dragging }) {
   const [navigationError, setNavigationError] = useState("");
 
   const iframeRef = useRef(null);
+  const usageTipsRef = useRef(null);
   const idleTimeoutRef = useRef(null);
+  const iframeWatchdogRef = useRef(null);
   const isTabLoadedRef = useRef(false);
+  const proxyReadyRef = useRef(false);
   const latestUrlRef = useRef(url);
   const latestOnNavigateRef = useRef(data?.onNavigate);
   const internalNavUrlsRef = useRef(new Set());
@@ -114,6 +277,10 @@ function BrowserTab({ id, data, selected, dragging }) {
       return;
     }
 
+    proxyReadyRef.current = false;
+    window.clearTimeout(iframeWatchdogRef.current);
+    setDirectEmbedUrl(getKnownEmbedUrl(url));
+    setUnsupportedUrl("");
     setIframeUrl(url);
     setIsFrameLoading(isTabLoadedRef.current && Boolean(url && token));
   }, [url, token]);
@@ -121,9 +288,49 @@ function BrowserTab({ id, data, selected, dragging }) {
   useEffect(
     () => () => {
       window.clearTimeout(idleTimeoutRef.current);
+      window.clearTimeout(iframeWatchdogRef.current);
     },
     []
   );
+
+  useEffect(() => {
+    if (!usageTipsOpen) return undefined;
+
+    const closeOnOutsideClick = (event) => {
+      if (!usageTipsRef.current?.contains(event.target)) {
+        setUsageTipsOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    window.addEventListener("blur", closeOnOutsideClick);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      window.removeEventListener("blur", closeOnOutsideClick);
+    };
+  }, [usageTipsOpen]);
+
+  useEffect(() => {
+    window.clearTimeout(iframeWatchdogRef.current);
+    if (
+      !isTabLoaded ||
+      !iframeUrl ||
+      directEmbedUrl ||
+      unsupportedUrl ||
+      proxyReadyRef.current
+    ) {
+      return undefined;
+    }
+
+    proxyReadyRef.current = false;
+    iframeWatchdogRef.current = window.setTimeout(() => {
+      if (proxyReadyRef.current) return;
+      setUnsupportedUrl(iframeUrl);
+      setDirectEmbedUrl("");
+      setIsFrameLoading(false);
+    }, 4000);
+
+    return () => window.clearTimeout(iframeWatchdogRef.current);
+  }, [directEmbedUrl, iframeUrl, isTabLoaded, reloadKey, unsupportedUrl]);
 
   const resetIdleTimer = () => {
     if (!isTabLoadedRef.current) return;
@@ -137,7 +344,7 @@ function BrowserTab({ id, data, selected, dragging }) {
   };
 
   useEffect(() => {
-    const handleMessage = (event) => {
+    const handleMessage = async (event) => {
       if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) {
         return;
       }
@@ -149,6 +356,26 @@ function BrowserTab({ id, data, selected, dragging }) {
         return;
       }
 
+      if (event.data?.type === "BROWSER_TAB_READY") {
+        proxyReadyRef.current = true;
+        window.clearTimeout(iframeWatchdogRef.current);
+        setIsFrameLoading(false);
+        return;
+      }
+
+      if (event.data?.type === "BROWSER_TAB_UNSUPPORTED") {
+        const nextUrl = event.data?.url;
+        if (!isSafeHttpUrl(nextUrl)) return;
+        setIframeUrl(nextUrl);
+        setSearchValue(nextUrl);
+        setActiveUrl(nextUrl);
+        setUnsupportedUrl(nextUrl);
+        setDirectEmbedUrl("");
+        setIsFrameLoading(false);
+        setNavigationError("");
+        return;
+      }
+
       if (event.data?.type !== "BROWSER_TAB_NAVIGATE") return;
 
       resetIdleTimer();
@@ -157,18 +384,40 @@ function BrowserTab({ id, data, selected, dragging }) {
 
       setSearchValue(nextUrl);
       setActiveUrl(nextUrl);
+      setUnsupportedUrl("");
       setNavigationError("");
       setIsFrameLoading(Boolean(token));
+      proxyReadyRef.current = false;
+      window.clearTimeout(iframeWatchdogRef.current);
 
-      if (!latestOnNavigateRef.current) return;
       if (nextUrl !== latestUrlRef.current) {
         internalNavUrlsRef.current.add(nextUrl);
       }
 
-      Promise.resolve(latestOnNavigateRef.current(id, nextUrl)).catch((error) => {
+      try {
+        if (latestOnNavigateRef.current) {
+          await latestOnNavigateRef.current(id, nextUrl);
+        }
+      } catch (error) {
         internalNavUrlsRef.current.delete(nextUrl);
         setNavigationError(error.message || "Could not save this URL.");
-      });
+      }
+
+      try {
+        const frameTarget = await resolveFrameTarget(nextUrl, id, token);
+        setIframeUrl(nextUrl);
+        setDirectEmbedUrl(
+          frameTarget.type === "direct" ? frameTarget.url : ""
+        );
+        setUnsupportedUrl(
+          frameTarget.type === "unsupported" ? frameTarget.url : ""
+        );
+        setIsFrameLoading(frameTarget.type !== "unsupported");
+      } catch (error) {
+        setDirectEmbedUrl("");
+        setIframeUrl(nextUrl);
+        setNavigationError(error.message || "Could not inspect this website.");
+      }
     };
 
     window.addEventListener("message", handleMessage);
@@ -182,11 +431,27 @@ function BrowserTab({ id, data, selected, dragging }) {
 
     setIsNavigating(true);
     setNavigationError("");
+    window.clearTimeout(iframeWatchdogRef.current);
+    proxyReadyRef.current = false;
     try {
       await data.onNavigate(id, nextUrl);
+      let frameTarget;
+      try {
+        frameTarget = await resolveFrameTarget(nextUrl, id, token);
+      } catch (error) {
+        frameTarget = { type: "proxy", url: nextUrl };
+        setNavigationError(error.message || "Could not inspect this website.");
+      }
       internalNavUrlsRef.current.delete(nextUrl);
       setSearchValue(nextUrl);
       setActiveUrl(nextUrl);
+      setDirectEmbedUrl(
+        frameTarget.type === "direct" ? frameTarget.url : ""
+      );
+      setUnsupportedUrl(
+        frameTarget.type === "unsupported" ? frameTarget.url : ""
+      );
+      setIsFrameLoading(frameTarget.type !== "unsupported");
       if (token) {
         isTabLoadedRef.current = true;
         setIsTabLoaded(true);
@@ -206,17 +471,34 @@ function BrowserTab({ id, data, selected, dragging }) {
     }
   };
 
-  const refreshFrame = () => {
+  const refreshFrame = async () => {
     if (!iframeUrl || !token) return;
     setNavigationError("");
+    setUnsupportedUrl("");
     setIsFrameLoading(true);
-    if (isTabLoadedRef.current) {
-      setReloadKey((key) => key + 1);
-    } else {
+    window.clearTimeout(iframeWatchdogRef.current);
+    proxyReadyRef.current = false;
+    try {
+      const frameTarget = await resolveFrameTarget(iframeUrl, id, token);
+      setDirectEmbedUrl(
+        frameTarget.type === "direct" ? frameTarget.url : ""
+      );
+      setUnsupportedUrl(
+        frameTarget.type === "unsupported" ? frameTarget.url : ""
+      );
+      setIsFrameLoading(frameTarget.type !== "unsupported");
       isTabLoadedRef.current = true;
       setIsTabLoaded(true);
+      setReloadKey((key) => key + 1);
+      resetIdleTimer();
+    } catch (error) {
+      setIsFrameLoading(false);
+      setNavigationError(error.message || "Could not inspect this website.");
     }
-    resetIdleTimer();
+  };
+
+  const handleIframeLoad = () => {
+    setIsFrameLoading(false);
   };
 
   const deleteTab = async () => {
@@ -293,6 +575,29 @@ function BrowserTab({ id, data, selected, dragging }) {
                   aria-hidden="true"
                 />
               </button>
+              <div className="relative" ref={usageTipsRef}>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-slate-500 transition-colors hover:bg-amber-50 hover:text-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  aria-expanded={usageTipsOpen}
+                  aria-controls={`browser-tab-usage-tips-${id}`}
+                  onClick={() => setUsageTipsOpen((open) => !open)}
+                >
+                  <Info className="size-3.5 text-amber-500" aria-hidden="true" />
+                  Usage tips
+                </button>
+                {usageTipsOpen && (
+                  <div
+                    id={`browser-tab-usage-tips-${id}`}
+                    className="absolute right-0 top-full z-40 mt-2 w-64 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950 shadow-lg"
+                    role="status"
+                  >
+                    Best for quick Wikipedia research and YouTube/Spotify embed
+                    links. Reddit, logins, and restricted sites won&apos;t open
+                    here.
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
@@ -421,7 +726,7 @@ function BrowserTab({ id, data, selected, dragging }) {
                 className="nodrag h-8 rounded-full bg-slate-50 pl-8 text-xs"
                 value={searchValue}
                 onChange={(event) => setSearchValue(event.target.value)}
-                placeholder="Search Google or enter a URL"
+                placeholder="Search (mostly Wikipedia) or paste YouTube / Spotify link..."
               />
             </div>
             <Button
@@ -465,11 +770,13 @@ function BrowserTab({ id, data, selected, dragging }) {
             {!iframeUrl ? (
               <div className="m-3 flex h-full min-h-28 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-5 text-center">
                 <Globe2 className="mb-2 size-7 text-slate-400" aria-hidden="true" />
-                <p className="text-sm font-medium text-slate-700">
-                  Search or enter a website
+                <p className="text-sm font-semibold text-slate-700">
+                  Quick Research &amp; Embeds
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Pages load live inside this tab through your Django proxy.
+                <p className="mt-1 max-w-sm text-xs text-slate-500">
+                  Search pulls lightweight reference links (mostly Wikipedia),
+                  or paste a YouTube / Spotify link to play inline. Reddit and
+                  login-heavy sites aren&apos;t supported.
                 </p>
               </div>
             ) : !token ? (
@@ -488,16 +795,44 @@ function BrowserTab({ id, data, selected, dragging }) {
                   Select the reload button above to load this website.
                 </p>
               </div>
+            ) : unsupportedUrl ? (
+              <div className="m-3 flex h-full min-h-28 flex-col items-center justify-center rounded-lg border border-slate-200 bg-white px-6 text-center">
+                <Globe2 className="mb-2 size-7 text-slate-400" aria-hidden="true" />
+                <p className="text-sm font-semibold text-slate-800">
+                Can&apos;t open this site here
+                </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Reddit, logins, and restricted apps aren&apos;t supported in
+                canvas tabs.
+                </p>
+              <p className="mt-2 max-w-full truncate text-xs text-slate-500" title={unsupportedUrl}>
+                {unsupportedUrl}
+              </p>
+              <button
+                type="button"
+                onClick={() => window.open(unsupportedUrl, "_blank", "noopener,noreferrer")}
+                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
+              >
+                <ExternalLink className="size-4" aria-hidden="true" />
+                Open in New Tab
+              </button>
+              </div>
             ) : (
               <div className="relative min-h-0 flex-1 bg-white">
                 <iframe
                   ref={iframeRef}
                   key={`${iframeUrl}-${reloadKey}`}
-                  src={proxySrc}
+                  src={directEmbedUrl || proxySrc}
                   title={hostnameTitle}
-                  sandbox="allow-scripts allow-forms allow-popups"
-                  referrerPolicy="no-referrer"
-                  onLoad={() => setIsFrameLoading(false)}
+                  sandbox={`allow-scripts allow-forms allow-popups ${
+                    directEmbedUrl ? "allow-same-origin allow-popups-to-escape-sandbox" : ""
+                  }`}
+                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                  allowFullScreen
+                  referrerPolicy={directEmbedUrl
+                    ? "strict-origin-when-cross-origin"
+                    : "no-referrer"}
+                  onLoad={handleIframeLoad}
                   className={`h-full w-full border-0 bg-white ${
                     dragging || isResizing ? "pointer-events-none" : ""
                   }`}
